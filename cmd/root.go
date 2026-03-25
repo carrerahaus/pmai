@@ -49,6 +49,8 @@ func init() {
 	rootCmd.AddCommand(aiCmd)
 	rootCmd.AddCommand(dashboardCmd)
 	rootCmd.AddCommand(teamCmd)
+	// sync, coordinate, simulate, chat, checkin, decision, milestone, risk, daemon
+	// are registered in their own init() functions
 }
 
 func requireActiveProject() (int64, error) {

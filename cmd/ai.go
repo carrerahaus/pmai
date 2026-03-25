@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-
-	"github.com/fatih/color"
-	"github.com/spf13/cobra"
+	"strconv"
 
 	"github.com/carrerahaus/pmai/internal/ai"
+	"github.com/fatih/color"
+	"github.com/spf13/cobra"
 )
 
 var aiCmd = &cobra.Command{
@@ -19,7 +19,7 @@ var aiCmd = &cobra.Command{
 func getAIClient() (*ai.Client, error) {
 	apiKey := os.Getenv("GEMINI_API_KEY")
 	if apiKey == "" {
-		return nil, fmt.Errorf("GEMINI_API_KEY not set. Add it to .env or export it")
+		return nil, fmt.Errorf("GEMINI_API_KEY not set")
 	}
 	return ai.NewClient(context.Background(), apiKey)
 }
@@ -34,7 +34,7 @@ func getProjectContext() (string, error) {
 
 var aiPRDCmd = &cobra.Command{
 	Use:   "prd <brief>",
-	Short: "Generate a PRD from a brief description",
+	Short: "Generate a PRD from a brief",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
@@ -42,12 +42,9 @@ var aiPRDCmd = &cobra.Command{
 			return err
 		}
 		defer client.Close()
-
-		ctx := context.Background()
-		projectCtx, _ := getProjectContext() // OK if no project context
-
+		ctx, _ := getProjectContext()
 		color.Cyan("Generating PRD...")
-		result, err := client.PRD(ctx, args[0], projectCtx)
+		result, err := client.PRD(context.Background(), args[0], ctx)
 		if err != nil {
 			return err
 		}
@@ -58,7 +55,7 @@ var aiPRDCmd = &cobra.Command{
 
 var aiBreakdownCmd = &cobra.Command{
 	Use:   "breakdown <feature>",
-	Short: "Break a feature into actionable tasks",
+	Short: "Break a feature into tasks",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
@@ -66,12 +63,9 @@ var aiBreakdownCmd = &cobra.Command{
 			return err
 		}
 		defer client.Close()
-
-		ctx := context.Background()
-		projectCtx, _ := getProjectContext()
-
+		ctx, _ := getProjectContext()
 		color.Cyan("Breaking down feature...")
-		result, err := client.Breakdown(ctx, args[0], projectCtx)
+		result, err := client.Breakdown(context.Background(), args[0], ctx)
 		if err != nil {
 			return err
 		}
@@ -82,22 +76,19 @@ var aiBreakdownCmd = &cobra.Command{
 
 var aiPrioritizeCmd = &cobra.Command{
 	Use:   "prioritize",
-	Short: "Get AI prioritization recommendations for backlog",
+	Short: "AI backlog prioritization",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
 		if err != nil {
 			return err
 		}
 		defer client.Close()
-
-		projectCtx, err := getProjectContext()
+		ctx, err := getProjectContext()
 		if err != nil {
 			return err
 		}
-
-		ctx := context.Background()
 		color.Cyan("Analyzing backlog...")
-		result, err := client.Prioritize(ctx, projectCtx)
+		result, err := client.Prioritize(context.Background(), ctx)
 		if err != nil {
 			return err
 		}
@@ -108,22 +99,19 @@ var aiPrioritizeCmd = &cobra.Command{
 
 var aiReportCmd = &cobra.Command{
 	Use:   "report",
-	Short: "Generate a project status report",
+	Short: "Generate status report",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
 		if err != nil {
 			return err
 		}
 		defer client.Close()
-
-		projectCtx, err := getProjectContext()
+		ctx, err := getProjectContext()
 		if err != nil {
 			return err
 		}
-
-		ctx := context.Background()
 		color.Cyan("Generating report...")
-		result, err := client.Report(ctx, projectCtx)
+		result, err := client.Report(context.Background(), ctx)
 		if err != nil {
 			return err
 		}
@@ -133,23 +121,20 @@ var aiReportCmd = &cobra.Command{
 }
 
 var aiRiskCmd = &cobra.Command{
-	Use:   "risk",
-	Short: "AI risk assessment for current project",
+	Use:   "risk-assess",
+	Short: "AI risk assessment",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
 		if err != nil {
 			return err
 		}
 		defer client.Close()
-
-		projectCtx, err := getProjectContext()
+		ctx, err := getProjectContext()
 		if err != nil {
 			return err
 		}
-
-		ctx := context.Background()
 		color.Cyan("Assessing risks...")
-		result, err := client.Risk(ctx, projectCtx)
+		result, err := client.Risk(context.Background(), ctx)
 		if err != nil {
 			return err
 		}
@@ -160,7 +145,31 @@ var aiRiskCmd = &cobra.Command{
 
 var aiStandupCmd = &cobra.Command{
 	Use:   "standup",
-	Short: "Generate a standup summary",
+	Short: "Generate standup summary",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		client, err := getAIClient()
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		ctx, err := getProjectContext()
+		if err != nil {
+			return err
+		}
+		color.Cyan("Generating standup...")
+		result, err := client.Standup(context.Background(), ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(result)
+		return nil
+	},
+}
+
+var aiAssignCmd = &cobra.Command{
+	Use:   "assign <task-id>",
+	Short: "AI-recommended task assignment based on skill/workload/availability",
+	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := getAIClient()
 		if err != nil {
@@ -168,14 +177,68 @@ var aiStandupCmd = &cobra.Command{
 		}
 		defer client.Close()
 
-		projectCtx, err := getProjectContext()
+		id, _ := strconv.ParseInt(args[0], 10, 64)
+		task, err := db.GetTask(id)
+		if err != nil {
+			return fmt.Errorf("task #%d not found", id)
+		}
+
+		ctx, _ := getProjectContext()
+		color.Cyan("Analyzing team for best assignee...")
+		result, err := client.SmartAssign(context.Background(), task.Title, task.Complexity, ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(result)
+		return nil
+	},
+}
+
+var aiEstimateCmd = &cobra.Command{
+	Use:   "estimate <task-id>",
+	Short: "AI story point estimation",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		client, err := getAIClient()
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+
+		id, _ := strconv.ParseInt(args[0], 10, 64)
+		task, err := db.GetTask(id)
+		if err != nil {
+			return fmt.Errorf("task #%d not found", id)
+		}
+
+		ctx, _ := getProjectContext()
+		color.Cyan("Estimating task...")
+		result, err := client.EstimateTask(context.Background(), task.Title, task.Description, task.Complexity, ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(result)
+		return nil
+	},
+}
+
+var aiSprintPlanCmd = &cobra.Command{
+	Use:   "plan-sprint",
+	Short: "AI sprint planning",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		client, err := getAIClient()
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+
+		ctx, err := getProjectContext()
 		if err != nil {
 			return err
 		}
 
-		ctx := context.Background()
-		color.Cyan("Generating standup...")
-		result, err := client.Standup(ctx, projectCtx)
+		color.Cyan("Planning sprint...")
+		result, err := client.SprintPlan(context.Background(), ctx)
 		if err != nil {
 			return err
 		}
@@ -191,4 +254,7 @@ func init() {
 	aiCmd.AddCommand(aiReportCmd)
 	aiCmd.AddCommand(aiRiskCmd)
 	aiCmd.AddCommand(aiStandupCmd)
+	aiCmd.AddCommand(aiAssignCmd)
+	aiCmd.AddCommand(aiEstimateCmd)
+	aiCmd.AddCommand(aiSprintPlanCmd)
 }

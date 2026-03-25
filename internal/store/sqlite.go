@@ -74,6 +74,8 @@ func (s *Store) migrate() error {
 			description TEXT DEFAULT '',
 			status TEXT DEFAULT 'backlog',
 			priority TEXT DEFAULT 'medium',
+			complexity TEXT DEFAULT 'moderate',
+			estimate INTEGER DEFAULT 0,
 			labels TEXT DEFAULT '',
 			assignee TEXT DEFAULT '',
 			sprint_id INTEGER,
@@ -90,6 +92,7 @@ func (s *Store) migrate() error {
 			email TEXT DEFAULT '',
 			github_handle TEXT DEFAULT '',
 			role TEXT DEFAULT '',
+			skill_level TEXT DEFAULT 'mid',
 			response_pattern TEXT DEFAULT 'normal',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -105,9 +108,7 @@ func (s *Store) migrate() error {
 			attempt INTEGER DEFAULT 0,
 			sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			acknowledged_at DATETIME,
-			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
-			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
-			FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 		);
 		CREATE TABLE IF NOT EXISTS git_commits (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,17 +120,101 @@ func (s *Store) migrate() error {
 			synced_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 		);
+		CREATE TABLE IF NOT EXISTS member_schedules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			member_id INTEGER NOT NULL UNIQUE,
+			timezone TEXT DEFAULT 'UTC',
+			work_start TEXT DEFAULT '09:00',
+			work_end TEXT DEFAULT '18:00',
+			work_days TEXT DEFAULT 'mon,tue,wed,thu,fri',
+			hours_per_week INTEGER DEFAULT 40,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS days_off (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			member_id INTEGER NOT NULL,
+			date TEXT NOT NULL,
+			reason TEXT DEFAULT '',
+			FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS checkins (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			scheduled_at DATETIME NOT NULL,
+			duration INTEGER DEFAULT 15,
+			attendees TEXT DEFAULT '',
+			agenda TEXT DEFAULT '',
+			status TEXT DEFAULT 'scheduled',
+			reason TEXT DEFAULT '',
+			notes TEXT DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS task_dependencies (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			task_id INTEGER NOT NULL,
+			depends_on_task_id INTEGER NOT NULL,
+			dep_type TEXT DEFAULT 'blocks',
+			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+			FOREIGN KEY (depends_on_task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+			UNIQUE(task_id, depends_on_task_id)
+		);
+		CREATE TABLE IF NOT EXISTS decisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			context TEXT DEFAULT '',
+			decision TEXT DEFAULT '',
+			decided_by TEXT DEFAULT '',
+			decided_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS milestones (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			description TEXT DEFAULT '',
+			target_date TEXT DEFAULT '',
+			status TEXT DEFAULT 'active',
+			completed_at DATETIME,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS risks (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			title TEXT NOT NULL,
+			impact TEXT DEFAULT 'medium',
+			likelihood TEXT DEFAULT 'medium',
+			status TEXT DEFAULT 'open',
+			mitigation TEXT DEFAULT '',
+			owner TEXT DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			resolved_at DATETIME,
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS time_entries (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			task_id INTEGER NOT NULL,
+			member_id INTEGER NOT NULL,
+			started_at DATETIME NOT NULL,
+			ended_at DATETIME,
+			duration INTEGER DEFAULT 0,
+			note TEXT DEFAULT '',
+			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+			FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+		);
 	`)
 	return err
 }
 
-// --- Projects ---
+// ─── Projects ────────────────────────────────────────────
 
 func (s *Store) CreateProject(name, description string) (*models.Project, error) {
-	res, err := s.db.Exec(
-		"INSERT INTO projects (name, description) VALUES (?, ?)",
-		name, description,
-	)
+	res, err := s.db.Exec("INSERT INTO projects (name, description) VALUES (?, ?)", name, description)
 	if err != nil {
 		return nil, err
 	}
@@ -145,44 +230,34 @@ func (s *Store) ListProjects(status string) ([]models.Project, error) {
 		args = append(args, status)
 	}
 	query += " ORDER BY name"
-
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var projects []models.Project
+	var out []models.Project
 	for rows.Next() {
 		var p models.Project
 		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Repo, &p.Status, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
-		projects = append(projects, p)
+		out = append(out, p)
 	}
-	return projects, nil
+	return out, nil
 }
 
 func (s *Store) GetProject(id int64) (*models.Project, error) {
 	var p models.Project
-	err := s.db.QueryRow(
-		"SELECT id, name, description, repo, status, created_at, updated_at FROM projects WHERE id = ?", id,
-	).Scan(&p.ID, &p.Name, &p.Description, &p.Repo, &p.Status, &p.CreatedAt, &p.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
+	err := s.db.QueryRow("SELECT id, name, description, repo, status, created_at, updated_at FROM projects WHERE id = ?", id).
+		Scan(&p.ID, &p.Name, &p.Description, &p.Repo, &p.Status, &p.CreatedAt, &p.UpdatedAt)
+	return &p, err
 }
 
 func (s *Store) GetProjectByName(name string) (*models.Project, error) {
 	var p models.Project
-	err := s.db.QueryRow(
-		"SELECT id, name, description, repo, status, created_at, updated_at FROM projects WHERE name = ?", name,
-	).Scan(&p.ID, &p.Name, &p.Description, &p.Repo, &p.Status, &p.CreatedAt, &p.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
+	err := s.db.QueryRow("SELECT id, name, description, repo, status, created_at, updated_at FROM projects WHERE name = ?", name).
+		Scan(&p.ID, &p.Name, &p.Description, &p.Repo, &p.Status, &p.CreatedAt, &p.UpdatedAt)
+	return &p, err
 }
 
 func (s *Store) DeleteProject(id int64) error {
@@ -200,18 +275,42 @@ func (s *Store) LinkRepo(id int64, repo string) error {
 	return err
 }
 
-// --- Tasks ---
+// ─── Tasks ───────────────────────────────────────────────
 
-func (s *Store) CreateTask(projectID int64, title, description, priority, labels, assignee string, sprintID *int64) (*models.Task, error) {
+const taskCols = "id, project_id, title, description, status, priority, complexity, estimate, labels, assignee, sprint_id, assigned_at, created_at, updated_at"
+
+func scanTask(row interface{ Scan(...any) error }) (*models.Task, error) {
+	var t models.Task
+	err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority,
+		&t.Complexity, &t.Estimate, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt,
+		&t.CreatedAt, &t.UpdatedAt)
+	return &t, err
+}
+
+func scanTasks(rows *sql.Rows) ([]models.Task, error) {
+	var out []models.Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, nil
+}
+
+func (s *Store) CreateTask(projectID int64, title, description, priority, complexity string, estimate int, labels, assignee string, sprintID *int64) (*models.Task, error) {
+	if complexity == "" {
+		complexity = "moderate"
+	}
 	var assignedAt *time.Time
 	if assignee != "" {
 		now := time.Now()
 		assignedAt = &now
 	}
 	res, err := s.db.Exec(
-		"INSERT INTO tasks (project_id, title, description, priority, labels, assignee, sprint_id, assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		projectID, title, description, priority, labels, assignee, sprintID, assignedAt,
-	)
+		"INSERT INTO tasks (project_id, title, description, priority, complexity, estimate, labels, assignee, sprint_id, assigned_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+		projectID, title, description, priority, complexity, estimate, labels, assignee, sprintID, assignedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -220,9 +319,8 @@ func (s *Store) CreateTask(projectID int64, title, description, priority, labels
 }
 
 func (s *Store) ListTasks(projectID int64, status, priority string, sprintID *int64) ([]models.Task, error) {
-	query := "SELECT id, project_id, title, description, status, priority, labels, assignee, sprint_id, assigned_at, created_at, updated_at FROM tasks WHERE project_id = ?"
+	query := "SELECT " + taskCols + " FROM tasks WHERE project_id = ?"
 	args := []any{projectID}
-
 	if status != "" {
 		query += " AND status = ?"
 		args = append(args, status)
@@ -236,33 +334,16 @@ func (s *Store) ListTasks(projectID int64, status, priority string, sprintID *in
 		args = append(args, *sprintID)
 	}
 	query += " ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 END, id"
-
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var tasks []models.Task
-	for rows.Next() {
-		var t models.Task
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, t)
-	}
-	return tasks, nil
+	return scanTasks(rows)
 }
 
 func (s *Store) GetTask(id int64) (*models.Task, error) {
-	var t models.Task
-	err := s.db.QueryRow(
-		"SELECT id, project_id, title, description, status, priority, labels, assignee, sprint_id, assigned_at, created_at, updated_at FROM tasks WHERE id = ?", id,
-	).Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt, &t.CreatedAt, &t.UpdatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return scanTask(s.db.QueryRow("SELECT "+taskCols+" FROM tasks WHERE id = ?", id))
 }
 
 func (s *Store) UpdateTaskStatus(id int64, status string) error {
@@ -303,75 +384,66 @@ func (s *Store) DeleteTask(id int64) error {
 }
 
 func (s *Store) CountTasksByStatus(projectID int64) (map[string]int, error) {
-	rows, err := s.db.Query(
-		"SELECT status, COUNT(*) FROM tasks WHERE project_id = ? GROUP BY status", projectID,
-	)
+	rows, err := s.db.Query("SELECT status, COUNT(*) FROM tasks WHERE project_id = ? GROUP BY status", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	counts := make(map[string]int)
 	for rows.Next() {
-		var status string
-		var count int
-		if err := rows.Scan(&status, &count); err != nil {
-			return nil, err
-		}
-		counts[status] = count
+		var st string
+		var c int
+		rows.Scan(&st, &c)
+		counts[st] = c
 	}
 	return counts, nil
 }
 
 func (s *Store) RecentTasks(projectID int64, since time.Time) ([]models.Task, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, title, description, status, priority, labels, assignee, sprint_id, assigned_at, created_at, updated_at FROM tasks WHERE project_id = ? AND updated_at >= ? ORDER BY updated_at DESC",
-		projectID, since,
-	)
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND updated_at >= ? ORDER BY updated_at DESC", projectID, since)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var tasks []models.Task
-	for rows.Next() {
-		var t models.Task
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, t)
-	}
-	return tasks, nil
+	return scanTasks(rows)
 }
 
 func (s *Store) TasksByAssignee(projectID int64, assignee string) ([]models.Task, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, title, description, status, priority, labels, assignee, sprint_id, assigned_at, created_at, updated_at FROM tasks WHERE project_id = ? AND assignee = ? AND status != 'done' ORDER BY id",
-		projectID, assignee,
-	)
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND assignee = ? AND status != 'done' ORDER BY id", projectID, assignee)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var tasks []models.Task
-	for rows.Next() {
-		var t models.Task
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, t)
-	}
-	return tasks, nil
+	return scanTasks(rows)
 }
 
-// --- Sprints ---
+func (s *Store) AllTasksForProject(projectID int64) ([]models.Task, error) {
+	return s.ListTasks(projectID, "", "", nil)
+}
+
+func (s *Store) SprintVelocity(sprintID int64) (done int, total int) {
+	rows, err := s.db.Query("SELECT status, estimate FROM tasks WHERE sprint_id = ?", sprintID)
+	if err != nil {
+		return 0, 0
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st string
+		var est int
+		rows.Scan(&st, &est)
+		total += est
+		if st == "done" {
+			done += est
+		}
+	}
+	return
+}
+
+// ─── Sprints ─────────────────────────────────────────────
 
 func (s *Store) CreateSprint(projectID int64, name, goal, startDate, endDate string) (*models.Sprint, error) {
-	res, err := s.db.Exec(
-		"INSERT INTO sprints (project_id, name, goal, start_date, end_date) VALUES (?, ?, ?, ?, ?)",
-		projectID, name, goal, startDate, endDate,
-	)
+	res, err := s.db.Exec("INSERT INTO sprints (project_id, name, goal, start_date, end_date) VALUES (?,?,?,?,?)",
+		projectID, name, goal, startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
@@ -380,48 +452,35 @@ func (s *Store) CreateSprint(projectID int64, name, goal, startDate, endDate str
 }
 
 func (s *Store) ListSprints(projectID int64) ([]models.Sprint, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE project_id = ? ORDER BY id DESC", projectID,
-	)
+	rows, err := s.db.Query("SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE project_id = ? ORDER BY id DESC", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var sprints []models.Sprint
+	var out []models.Sprint
 	for rows.Next() {
 		var sp models.Sprint
-		if err := rows.Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt); err != nil {
-			return nil, err
-		}
-		sprints = append(sprints, sp)
+		rows.Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt)
+		out = append(out, sp)
 	}
-	return sprints, nil
+	return out, nil
 }
 
 func (s *Store) GetSprint(id int64) (*models.Sprint, error) {
 	var sp models.Sprint
-	err := s.db.QueryRow(
-		"SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE id = ?", id,
-	).Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &sp, nil
+	err := s.db.QueryRow("SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE id = ?", id).
+		Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt)
+	return &sp, err
 }
 
 func (s *Store) GetActiveSprint(projectID int64) (*models.Sprint, error) {
 	var sp models.Sprint
-	err := s.db.QueryRow(
-		"SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE project_id = ? AND status = 'active' LIMIT 1", projectID,
-	).Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		return nil, err
+	err := s.db.QueryRow("SELECT id, project_id, name, goal, start_date, end_date, status, created_at FROM sprints WHERE project_id = ? AND status = 'active' LIMIT 1", projectID).
+		Scan(&sp.ID, &sp.ProjectID, &sp.Name, &sp.Goal, &sp.StartDate, &sp.EndDate, &sp.Status, &sp.CreatedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
 	}
-	return &sp, nil
+	return &sp, err
 }
 
 func (s *Store) UpdateSprintStatus(id int64, status string) error {
@@ -430,24 +489,12 @@ func (s *Store) UpdateSprintStatus(id int64, status string) error {
 }
 
 func (s *Store) TasksForSprint(sprintID int64) ([]models.Task, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, title, description, status, priority, labels, assignee, sprint_id, assigned_at, created_at, updated_at FROM tasks WHERE sprint_id = ? ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 END, id",
-		sprintID,
-	)
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE sprint_id = ? ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 END, id", sprintID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var tasks []models.Task
-	for rows.Next() {
-		var t models.Task
-		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt, &t.CreatedAt, &t.UpdatedAt); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, t)
-	}
-	return tasks, nil
+	return scanTasks(rows)
 }
 
 func (s *Store) AssignTaskToSprint(taskID, sprintID int64) error {
@@ -455,13 +502,22 @@ func (s *Store) AssignTaskToSprint(taskID, sprintID int64) error {
 	return err
 }
 
-// --- Team Members ---
+// ─── Team Members ────────────────────────────────────────
 
-func (s *Store) AddTeamMember(projectID int64, name, email, github, role, pattern string) (*models.TeamMember, error) {
-	res, err := s.db.Exec(
-		"INSERT INTO team_members (project_id, name, email, github_handle, role, response_pattern) VALUES (?, ?, ?, ?, ?, ?)",
-		projectID, name, email, github, role, pattern,
-	)
+const memberCols = "id, project_id, name, email, github_handle, role, skill_level, response_pattern, created_at"
+
+func scanMember(row interface{ Scan(...any) error }) (*models.TeamMember, error) {
+	var m models.TeamMember
+	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.SkillLevel, &m.ResponsePattern, &m.CreatedAt)
+	return &m, err
+}
+
+func (s *Store) AddTeamMember(projectID int64, name, email, github, role, skillLevel, pattern string) (*models.TeamMember, error) {
+	if skillLevel == "" {
+		skillLevel = "mid"
+	}
+	res, err := s.db.Exec("INSERT INTO team_members (project_id, name, email, github_handle, role, skill_level, response_pattern) VALUES (?,?,?,?,?,?,?)",
+		projectID, name, email, github, role, skillLevel, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -470,56 +526,32 @@ func (s *Store) AddTeamMember(projectID int64, name, email, github, role, patter
 }
 
 func (s *Store) GetTeamMember(id int64) (*models.TeamMember, error) {
-	var m models.TeamMember
-	err := s.db.QueryRow(
-		"SELECT id, project_id, name, email, github_handle, role, response_pattern, created_at FROM team_members WHERE id = ?", id,
-	).Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.ResponsePattern, &m.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return scanMember(s.db.QueryRow("SELECT "+memberCols+" FROM team_members WHERE id = ?", id))
 }
 
 func (s *Store) GetTeamMemberByName(projectID int64, name string) (*models.TeamMember, error) {
-	var m models.TeamMember
-	err := s.db.QueryRow(
-		"SELECT id, project_id, name, email, github_handle, role, response_pattern, created_at FROM team_members WHERE project_id = ? AND name = ?", projectID, name,
-	).Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.ResponsePattern, &m.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return scanMember(s.db.QueryRow("SELECT "+memberCols+" FROM team_members WHERE project_id = ? AND name = ?", projectID, name))
 }
 
 func (s *Store) FindMemberByGithub(projectID int64, handle string) (*models.TeamMember, error) {
-	var m models.TeamMember
-	err := s.db.QueryRow(
-		"SELECT id, project_id, name, email, github_handle, role, response_pattern, created_at FROM team_members WHERE project_id = ? AND github_handle = ?", projectID, handle,
-	).Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.ResponsePattern, &m.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &m, nil
+	return scanMember(s.db.QueryRow("SELECT "+memberCols+" FROM team_members WHERE project_id = ? AND github_handle = ?", projectID, handle))
 }
 
 func (s *Store) ListTeamMembers(projectID int64) ([]models.TeamMember, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, name, email, github_handle, role, response_pattern, created_at FROM team_members WHERE project_id = ? ORDER BY name", projectID,
-	)
+	rows, err := s.db.Query("SELECT "+memberCols+" FROM team_members WHERE project_id = ? ORDER BY name", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var members []models.TeamMember
+	var out []models.TeamMember
 	for rows.Next() {
-		var m models.TeamMember
-		if err := rows.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.ResponsePattern, &m.CreatedAt); err != nil {
+		m, err := scanMember(rows)
+		if err != nil {
 			return nil, err
 		}
-		members = append(members, m)
+		out = append(out, *m)
 	}
-	return members, nil
+	return out, nil
 }
 
 func (s *Store) RemoveTeamMember(id int64) error {
@@ -527,180 +559,165 @@ func (s *Store) RemoveTeamMember(id int64) error {
 	return err
 }
 
-// --- Messages ---
+// ─── Messages ────────────────────────────────────────────
 
 func (s *Store) SaveMessage(projectID, taskID, memberID int64, memberName, content, msgType string, attempt int) (*models.Message, error) {
-	res, err := s.db.Exec(
-		"INSERT INTO messages (project_id, task_id, member_id, member_name, content, msg_type, attempt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		projectID, taskID, memberID, memberName, content, msgType, attempt,
-	)
-	if err != nil {
-		return nil, err
-	}
-	id, _ := res.LastInsertId()
-	var m models.Message
-	err = s.db.QueryRow(
-		"SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE id = ?", id,
-	).Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
-	return &m, err
+	return s.SaveMessageAt(projectID, taskID, memberID, memberName, content, msgType, attempt, time.Now())
 }
 
 func (s *Store) SaveMessageAt(projectID, taskID, memberID int64, memberName, content, msgType string, attempt int, sentAt time.Time) (*models.Message, error) {
-	res, err := s.db.Exec(
-		"INSERT INTO messages (project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		projectID, taskID, memberID, memberName, content, msgType, attempt, sentAt,
-	)
+	res, err := s.db.Exec("INSERT INTO messages (project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at) VALUES (?,?,?,?,?,?,?,?)",
+		projectID, taskID, memberID, memberName, content, msgType, attempt, sentAt)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
 	var m models.Message
-	err = s.db.QueryRow(
-		"SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE id = ?", id,
-	).Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
-	return &m, err
+	s.db.QueryRow("SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE id = ?", id).
+		Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
+	return &m, nil
 }
 
 func (s *Store) AcknowledgeMessage(id int64) error {
-	now := time.Now()
-	_, err := s.db.Exec("UPDATE messages SET acknowledged_at = ? WHERE id = ?", now, id)
+	_, err := s.db.Exec("UPDATE messages SET acknowledged_at = ? WHERE id = ?", time.Now(), id)
 	return err
 }
 
 func (s *Store) LastMessageForTask(taskID, memberID int64) (*models.Message, error) {
 	var m models.Message
-	err := s.db.QueryRow(
-		"SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE task_id = ? AND member_id = ? ORDER BY sent_at DESC LIMIT 1",
-		taskID, memberID,
-	).Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		return nil, err
+	err := s.db.QueryRow("SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE task_id = ? AND member_id = ? ORDER BY sent_at DESC LIMIT 1", taskID, memberID).
+		Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
 	}
-	return &m, nil
+	return &m, err
 }
 
 func (s *Store) MessagesForProject(projectID int64) ([]models.Message, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE project_id = ? ORDER BY sent_at DESC", projectID,
-	)
+	rows, err := s.db.Query("SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE project_id = ? ORDER BY sent_at DESC", projectID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var msgs []models.Message
+	var out []models.Message
 	for rows.Next() {
 		var m models.Message
-		if err := rows.Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt); err != nil {
-			return nil, err
-		}
-		msgs = append(msgs, m)
+		rows.Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
+		out = append(out, m)
 	}
-	return msgs, nil
+	return out, nil
 }
 
-// --- Git Commits ---
+// ─── Git Commits ─────────────────────────────────────────
 
 func (s *Store) SaveCommit(projectID int64, sha, author, message string, timestamp time.Time) error {
-	_, err := s.db.Exec(
-		"INSERT OR IGNORE INTO git_commits (project_id, sha, author, message, timestamp) VALUES (?, ?, ?, ?, ?)",
-		projectID, sha, author, message, timestamp,
-	)
+	_, err := s.db.Exec("INSERT OR IGNORE INTO git_commits (project_id, sha, author, message, timestamp) VALUES (?,?,?,?,?)",
+		projectID, sha, author, message, timestamp)
 	return err
 }
 
 func (s *Store) ListCommits(projectID int64, limit int) ([]models.GitCommit, error) {
-	rows, err := s.db.Query(
-		"SELECT id, project_id, sha, author, message, timestamp, synced_at FROM git_commits WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?",
-		projectID, limit,
-	)
+	rows, err := s.db.Query("SELECT id, project_id, sha, author, message, timestamp, synced_at FROM git_commits WHERE project_id = ? ORDER BY timestamp DESC LIMIT ?", projectID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	var commits []models.GitCommit
+	var out []models.GitCommit
 	for rows.Next() {
 		var c models.GitCommit
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.SHA, &c.Author, &c.Message, &c.Timestamp, &c.SyncedAt); err != nil {
-			return nil, err
-		}
-		commits = append(commits, c)
+		rows.Scan(&c.ID, &c.ProjectID, &c.SHA, &c.Author, &c.Message, &c.Timestamp, &c.SyncedAt)
+		out = append(out, c)
 	}
-	return commits, nil
+	return out, nil
 }
 
 func (s *Store) CommitExists(sha string) bool {
 	var id int64
-	err := s.db.QueryRow("SELECT id FROM git_commits WHERE sha = ?", sha).Scan(&id)
-	return err == nil
+	return s.db.QueryRow("SELECT id FROM git_commits WHERE sha = ?", sha).Scan(&id) == nil
 }
 
-// --- Helpers ---
-
-func (s *Store) AllTasksForProject(projectID int64) ([]models.Task, error) {
-	return s.ListTasks(projectID, "", "", nil)
-}
+// ─── Summary Helper ──────────────────────────────────────
 
 func (s *Store) ProjectSummary(projectID int64) (string, error) {
 	p, err := s.GetProject(projectID)
 	if err != nil {
 		return "", err
 	}
+	tasks, _ := s.AllTasksForProject(projectID)
+	sprints, _ := s.ListSprints(projectID)
+	members, _ := s.ListTeamMembers(projectID)
+	deps, _ := s.ListDependencies(projectID)
+	milestones, _ := s.ListMilestones(projectID)
+	risks, _ := s.ListRisks(projectID, "open")
 
-	tasks, err := s.AllTasksForProject(projectID)
-	if err != nil {
-		return "", err
-	}
-
-	sprints, err := s.ListSprints(projectID)
-	if err != nil {
-		return "", err
-	}
-
-	members, err := s.ListTeamMembers(projectID)
-	if err != nil {
-		return "", err
-	}
-
-	summary := fmt.Sprintf("Project: %s\nDescription: %s\nRepo: %s\nStatus: %s\n\n", p.Name, p.Description, p.Repo, p.Status)
+	out := fmt.Sprintf("Project: %s\nDescription: %s\nRepo: %s\nStatus: %s\n\n", p.Name, p.Description, p.Repo, p.Status)
 
 	if len(members) > 0 {
-		summary += "Team:\n"
+		out += "Team:\n"
 		for _, m := range members {
-			summary += fmt.Sprintf("  - %s (%s) @%s [%s responder]\n", m.Name, m.Role, m.GithubHandle, m.ResponsePattern)
+			sched, _ := s.GetSchedule(m.ID)
+			tz := ""
+			if sched != nil {
+				tz = fmt.Sprintf(" [%s %s-%s]", sched.Timezone, sched.WorkStart, sched.WorkEnd)
+			}
+			out += fmt.Sprintf("  - %s (%s, %s) @%s [%s responder]%s\n", m.Name, m.Role, m.SkillLevel, m.GithubHandle, m.ResponsePattern, tz)
 		}
-		summary += "\n"
+		out += "\n"
 	}
 
-	summary += fmt.Sprintf("Total Tasks: %d\n", len(tasks))
+	out += fmt.Sprintf("Total Tasks: %d\n", len(tasks))
 	statusCounts := make(map[string]int)
+	totalPts, donePts := 0, 0
 	for _, t := range tasks {
 		statusCounts[t.Status]++
+		totalPts += t.Estimate
+		if t.Status == "done" {
+			donePts += t.Estimate
+		}
 	}
-	for s, c := range statusCounts {
-		summary += fmt.Sprintf("  %s: %d\n", s, c)
+	for st, c := range statusCounts {
+		out += fmt.Sprintf("  %s: %d\n", st, c)
+	}
+	if totalPts > 0 {
+		out += fmt.Sprintf("Story Points: %d/%d completed\n", donePts, totalPts)
 	}
 
-	summary += fmt.Sprintf("\nSprints: %d\n", len(sprints))
-	for _, sp := range sprints {
-		summary += fmt.Sprintf("  - %s [%s] %s to %s\n", sp.Name, sp.Status, sp.StartDate, sp.EndDate)
+	if len(sprints) > 0 {
+		out += fmt.Sprintf("\nSprints: %d\n", len(sprints))
+		for _, sp := range sprints {
+			out += fmt.Sprintf("  - %s [%s] %s to %s\n", sp.Name, sp.Status, sp.StartDate, sp.EndDate)
+		}
 	}
 
-	summary += "\nTasks:\n"
+	if len(milestones) > 0 {
+		out += "\nMilestones:\n"
+		for _, ms := range milestones {
+			out += fmt.Sprintf("  - %s [%s] target: %s\n", ms.Title, ms.Status, ms.TargetDate)
+		}
+	}
+
+	if len(risks) > 0 {
+		out += fmt.Sprintf("\nOpen Risks: %d\n", len(risks))
+		for _, r := range risks {
+			out += fmt.Sprintf("  - %s (impact: %s, likelihood: %s)\n", r.Title, r.Impact, r.Likelihood)
+		}
+	}
+
+	out += "\nTasks:\n"
 	for _, t := range tasks {
-		summary += fmt.Sprintf("  #%d [%s] [%s] %s", t.ID, t.Status, t.Priority, t.Title)
+		out += fmt.Sprintf("  #%d [%s] [%s] [%s] %s (%dpts)", t.ID, t.Status, t.Priority, t.Complexity, t.Title, t.Estimate)
 		if t.Assignee != "" {
-			summary += fmt.Sprintf(" (@%s)", t.Assignee)
+			out += fmt.Sprintf(" (@%s)", t.Assignee)
 		}
-		if t.Labels != "" {
-			summary += fmt.Sprintf(" {%s}", t.Labels)
-		}
-		summary += "\n"
+		out += "\n"
 	}
 
-	return summary, nil
+	if len(deps) > 0 {
+		out += "\nDependencies:\n"
+		for _, d := range deps {
+			out += fmt.Sprintf("  #%d %s #%d\n", d.TaskID, d.DepType, d.DependsOnTaskID)
+		}
+	}
+
+	return out, nil
 }

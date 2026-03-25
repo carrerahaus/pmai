@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/generative-ai-go/genai"
 	"google.golang.org/api/option"
@@ -35,7 +36,6 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	if len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil || len(resp.Candidates[0].Content.Parts) == 0 {
 		return "", fmt.Errorf("empty response from Gemini")
 	}
-
 	var result string
 	for _, part := range resp.Candidates[0].Content.Parts {
 		if text, ok := part.(genai.Text); ok {
@@ -45,207 +45,243 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	return result, nil
 }
 
-// --- Product Management ---
+// ─── Chat Session ────────────────────────────────────────
+
+type ChatSession struct {
+	session *genai.ChatSession
+}
+
+func (c *Client) StartChat(projectContext string) *ChatSession {
+	c.model.SystemInstruction = &genai.Content{
+		Parts: []genai.Part{genai.Text(fmt.Sprintf(`You are PMAI, an AI product manager assistant for a software team. You coordinate async work, track progress, and help the team stay productive.
+
+You have access to the following project data:
+%s
+
+You can suggest actions using this format (one per line):
+[ACTION:create_task title="..." priority="..." assignee="..." complexity="..." estimate=N]
+[ACTION:move_task id=N status="..."]
+[ACTION:assign_task id=N assignee="..."]
+[ACTION:add_risk title="..." impact="..." likelihood="..."]
+[ACTION:add_decision title="..." decision="..." by="..."]
+[ACTION:schedule_checkin attendees="..." agenda="..."]
+
+When suggesting actions, explain why first, then put the action on its own line.
+Be concise, practical, and direct. Focus on unblocking the team and hitting deadlines.
+Never be passive-aggressive or harassing. Adapt to each person's communication style.`, projectContext))},
+	}
+	return &ChatSession{session: c.model.StartChat()}
+}
+
+func (cs *ChatSession) Send(ctx context.Context, message string) (string, error) {
+	resp, err := cs.session.SendMessage(ctx, genai.Text(message))
+	if err != nil {
+		return "", fmt.Errorf("chat error: %w", err)
+	}
+	if len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil {
+		return "", fmt.Errorf("empty chat response")
+	}
+	var result string
+	for _, part := range resp.Candidates[0].Content.Parts {
+		if text, ok := part.(genai.Text); ok {
+			result += string(text)
+		}
+	}
+	return result, nil
+}
+
+// ─── Product Management ──────────────────────────────────
 
 func (c *Client) PRD(ctx context.Context, brief, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a detailed Product Requirements Document (PRD) based on the following brief.
+	return c.Generate(ctx, fmt.Sprintf(`You are an experienced product manager. Generate a PRD.
 
 Project Context:
 %s
 
 Brief: %s
 
-Generate a complete PRD with these sections:
-1. Overview & Objectives
-2. Target Users
-3. User Stories
-4. Functional Requirements
-5. Non-Functional Requirements
-6. Success Metrics
-7. Timeline & Milestones
-8. Risks & Mitigations
-
-Be specific and actionable.`, projectContext, brief)
-
-	return c.Generate(ctx, prompt)
+Sections: 1. Overview 2. Target Users 3. User Stories 4. Functional Requirements 5. Non-Functional Requirements 6. Success Metrics 7. Timeline 8. Risks`, projectContext, brief))
 }
 
 func (c *Client) Breakdown(ctx context.Context, feature, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Break down the following feature into actionable development tasks.
+	return c.Generate(ctx, fmt.Sprintf(`Break this feature into tasks with title, description, priority, complexity (simple/moderate/complex/expert), story points estimate, and dependencies.
 
-Project Context:
-%s
-
-Feature: %s
-
-For each task provide:
-- Title (concise)
-- Description (1-2 sentences)
-- Priority (critical/high/medium/low)
-- Estimated complexity (small/medium/large)
-- Dependencies (if any)
-
-Format as a numbered list. Be practical and specific.`, projectContext, feature)
-
-	return c.Generate(ctx, prompt)
+Project: %s
+Feature: %s`, projectContext, feature))
 }
 
 func (c *Client) Prioritize(ctx context.Context, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Analyze the following project backlog and provide prioritization recommendations.
+	return c.Generate(ctx, fmt.Sprintf(`Analyze this backlog. Consider skill levels, task complexity, dependencies, and team capacity. Provide: 1. Priority order with reasoning 2. Quick wins 3. Items to deprioritize 4. Dependency chains 5. Sprint groupings
 
-%s
-
-Provide:
-1. Recommended priority order with reasoning
-2. Quick wins (high impact, low effort)
-3. Items that should be deprioritized
-4. Dependencies to consider
-5. Suggested sprint groupings
-
-Be specific and reference tasks by their IDs.`, projectContext)
-
-	return c.Generate(ctx, prompt)
+%s`, projectContext))
 }
 
 func (c *Client) Report(ctx context.Context, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a status report for the following project.
+	return c.Generate(ctx, fmt.Sprintf(`Generate a stakeholder status report: 1. Executive Summary 2. Progress (velocity, points done) 3. Accomplishments 4. Blockers 5. Upcoming 6. Recommendations
 
-%s
-
-Generate a concise status report with:
-1. Executive Summary (2-3 sentences)
-2. Progress Overview (percentage done, velocity)
-3. Key Accomplishments
-4. Current Blockers & Risks
-5. Upcoming Priorities
-6. Recommendations
-
-Use a professional tone suitable for stakeholder communication.`, projectContext)
-
-	return c.Generate(ctx, prompt)
+%s`, projectContext))
 }
 
 func (c *Client) Risk(ctx context.Context, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Perform a risk assessment for the following project.
+	return c.Generate(ctx, fmt.Sprintf(`Risk assessment: 1. Risk Matrix 2. Technical 3. Resource 4. Timeline 5. Dependencies 6. Mitigations. Rate each Critical/High/Medium/Low.
 
-%s
-
-Analyze and provide:
-1. Risk Matrix (likelihood x impact)
-2. Technical Risks
-3. Resource Risks
-4. Timeline Risks
-5. Dependency Risks
-6. Mitigation Strategies for each risk
-
-Rate each risk as: Critical, High, Medium, or Low.`, projectContext)
-
-	return c.Generate(ctx, prompt)
+%s`, projectContext))
 }
 
 func (c *Client) Standup(ctx context.Context, projectContext string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a standup summary based on the current project state.
+	return c.Generate(ctx, fmt.Sprintf(`Brief standup: 1. Completed 2. In progress 3. Coming up 4. Blockers. Keep under 2 minutes reading time.
 
-%s
-
-Generate a brief standup report:
-1. What was completed recently
-2. What's currently in progress
-3. What's coming up next
-4. Any blockers or concerns
-
-Keep it concise — this should take 2 minutes to read.`, projectContext)
-
-	return c.Generate(ctx, prompt)
+%s`, projectContext))
 }
 
-// --- Async Coordination ---
+// ─── Async Coordination ─────────────────────────────────
 
 func (c *Client) AssignmentMessage(ctx context.Context, memberName, memberRole, taskTitle, taskDesc, taskPriority string) (string, error) {
-	prompt := fmt.Sprintf(`You are a friendly but professional product manager. Write a SHORT task assignment message (2-3 sentences max) for a team member.
+	return c.Generate(ctx, fmt.Sprintf(`Write a SHORT (2-3 sentences) task assignment message. Be warm, clear, concise. No subject line.
 
-Team member: %s (%s)
-Task: %s
-Description: %s
-Priority: %s
-
-Be warm, concise, and clear about what's expected. Don't be robotic. No subject line, just the message body.`, memberName, memberRole, taskTitle, taskDesc, taskPriority)
-
-	return c.Generate(ctx, prompt)
+To: %s (%s)
+Task: %s — %s
+Priority: %s`, memberName, memberRole, taskTitle, taskDesc, taskPriority))
 }
 
-func (c *Client) FollowUp(ctx context.Context, memberName, memberRole, taskTitle, taskPriority string, attempt int, daysSinceAssign int, responsePattern string) (string, error) {
-	tone := "gentle and friendly"
-	instruction := "Send a casual check-in. Ask if they need help or have questions."
-
-	switch attempt {
-	case 1:
-		tone = "friendly but slightly more direct"
-		instruction = "Politely ask for a status update. Offer help if they're blocked."
-	case 2:
-		tone = "professional and direct, but still respectful"
-		instruction = "Clearly state that the task needs attention. Ask for an ETA. Mention the sprint depends on it. Do NOT be aggressive or passive-aggressive."
-	case 3:
-		tone = "warm but honest"
-		instruction = "Let them know you'll need to escalate or reassign if you don't hear back. Frame it as wanting to help, not as a threat."
+func (c *Client) FollowUp(ctx context.Context, memberName, memberRole, taskTitle, taskPriority string, attempt int, daysSince int, responsePattern string) (string, error) {
+	tone := map[int]string{
+		0: "gentle and friendly — casual check-in, offer help",
+		1: "friendly but direct — ask for status update, offer help",
+		2: "professional and direct — task needs attention, ask for ETA, mention sprint. NOT aggressive",
+		3: "warm but honest — will need to escalate or reassign. Frame as wanting to help, NOT a threat",
+	}[attempt]
+	if tone == "" {
+		tone = "professional"
 	}
 
-	prompt := fmt.Sprintf(`You are a product manager. Write a SHORT follow-up message (2-3 sentences max) to a team member about their task.
+	return c.Generate(ctx, fmt.Sprintf(`Write a SHORT follow-up (2-3 sentences). NEVER harass. No subject line.
 
-Team member: %s (%s)
-Their communication style: %s responder
+To: %s (%s, %s responder)
 Task: %s (priority: %s)
-Days since assigned: %d
-Follow-up attempt: %d of 3
-
-Tone: %s
-Instructions: %s
-
-IMPORTANT: Never be harassing, passive-aggressive, or threatening. Be human. No subject line.`, memberName, memberRole, responsePattern, taskTitle, taskPriority, daysSinceAssign, attempt, tone, instruction)
-
-	return c.Generate(ctx, prompt)
+Days since assigned: %d, Attempt: %d/3
+Tone: %s`, memberName, memberRole, responsePattern, taskTitle, taskPriority, daysSince, attempt, tone))
 }
 
 func (c *Client) CoordinationAnalysis(ctx context.Context, projectContext, activitySummary, messageHistory string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager coordinating an async remote team. Analyze the current project state and provide coordination recommendations.
+	return c.Generate(ctx, fmt.Sprintf(`You are a PM coordinating an async remote team. Analyze and provide:
+1. Team Status (on track / needs attention, consider skill levels and schedules)
+2. Blocked tasks (check dependencies)
+3. Workload balance (who's overloaded, who has capacity)
+4. Recommendations (reassign, adjust scope, etc.)
+5. Communication plan
 
-PROJECT STATE:
-%s
-
-RECENT ACTIVITY:
-%s
-
-MESSAGE HISTORY:
-%s
-
-Provide a brief coordination analysis:
-1. Team Status - who's on track, who needs attention
-2. Blockers & Risks - what could derail the sprint
-3. Recommendations - specific actions to take (reassign tasks, adjust scope, etc.)
-4. Communication Plan - who to follow up with and how
-
-Keep it actionable and concise. Reference specific tasks and people.`, projectContext, activitySummary, messageHistory)
-
-	return c.Generate(ctx, prompt)
+PROJECT: %s
+ACTIVITY: %s
+MESSAGES: %s`, projectContext, activitySummary, messageHistory))
 }
 
 func (c *Client) SprintRetro(ctx context.Context, projectContext, messageHistory string) (string, error) {
-	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a sprint retrospective based on the project data and communication history.
+	return c.Generate(ctx, fmt.Sprintf(`Sprint retrospective: 1. What went well 2. What didn't 3. Team dynamics (response patterns, skill utilization) 4. Improvements 5. Individual notes (constructive). Be fair, focus on process.
 
-PROJECT STATE:
+PROJECT: %s
+MESSAGES: %s`, projectContext, messageHistory))
+}
+
+// ─── Smart Assignment ───────────────────────────────────
+
+func (c *Client) SmartAssign(ctx context.Context, taskTitle, taskComplexity, teamContext string) (string, error) {
+	return c.Generate(ctx, fmt.Sprintf(`Recommend the best assignee for this task. Consider: skill level vs complexity, current workload, response pattern, and availability.
+
+Task: %s (complexity: %s)
+Team: %s
+
+Provide: recommended person, reasoning, and alternatives.`, taskTitle, taskComplexity, teamContext))
+}
+
+func (c *Client) EstimateTask(ctx context.Context, taskTitle, taskDesc, taskComplexity, projectContext string) (string, error) {
+	return c.Generate(ctx, fmt.Sprintf(`Estimate story points (1, 2, 3, 5, 8, 13) for this task. Consider complexity, unknowns, and similar tasks in the project.
+
+Task: %s
+Description: %s
+Complexity: %s
+Project context: %s
+
+Provide: point estimate with brief reasoning.`, taskTitle, taskDesc, taskComplexity, projectContext))
+}
+
+func (c *Client) SprintPlan(ctx context.Context, projectContext string) (string, error) {
+	return c.Generate(ctx, fmt.Sprintf(`Plan the next sprint. Consider: team capacity (hours/week x skill), backlog priorities, dependencies, and velocity.
+
 %s
 
-COMMUNICATION HISTORY:
-%s
+Provide: 1. Recommended tasks for sprint 2. Total points 3. Capacity analysis 4. Risk assessment 5. Sprint goal suggestion`, projectContext))
+}
 
-Generate a retrospective with:
-1. What went well
-2. What didn't go well
-3. Team dynamics observations (response patterns, collaboration)
-4. Actionable improvements for next sprint
-5. Individual notes (constructive, supportive)
+// ─── Check-in Scheduling ────────────────────────────────
 
-Be fair, constructive, and specific. Focus on process improvement, not blame.`, projectContext, messageHistory)
+func (c *Client) ShouldScheduleCheckIn(ctx context.Context, projectContext, recentActivity string) (string, error) {
+	return c.Generate(ctx, fmt.Sprintf(`Should we schedule a team check-in meeting? Consider: blocked tasks, unresponsive members, sprint deadline proximity, escalation count.
 
-	return c.Generate(ctx, prompt)
+PROJECT: %s
+RECENT ACTIVITY: %s
+
+Answer with either:
+SCHEDULE: [reason] — attendees: [names] — agenda: [items] — duration: [minutes]
+or
+SKIP: [reason why no meeting needed]
+
+Be concise. Only schedule if genuinely needed — async is preferred when things are on track.`, projectContext, recentActivity))
+}
+
+// ─── Action Parsing ─────────────────────────────────────
+
+type Action struct {
+	Type   string
+	Params map[string]string
+}
+
+func ParseActions(text string) []Action {
+	var actions []Action
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "[ACTION:") {
+			continue
+		}
+		// Parse [ACTION:type key="val" key="val"]
+		line = strings.TrimPrefix(line, "[ACTION:")
+		line = strings.TrimSuffix(line, "]")
+
+		parts := strings.SplitN(line, " ", 2)
+		action := Action{Type: parts[0], Params: make(map[string]string)}
+
+		if len(parts) > 1 {
+			rest := parts[1]
+			// Simple key="value" parser
+			for len(rest) > 0 {
+				rest = strings.TrimSpace(rest)
+				eqIdx := strings.Index(rest, "=")
+				if eqIdx < 0 {
+					break
+				}
+				key := rest[:eqIdx]
+				rest = rest[eqIdx+1:]
+
+				if len(rest) > 0 && rest[0] == '"' {
+					rest = rest[1:]
+					endQ := strings.Index(rest, "\"")
+					if endQ >= 0 {
+						action.Params[key] = rest[:endQ]
+						rest = rest[endQ+1:]
+					}
+				} else {
+					spIdx := strings.Index(rest, " ")
+					if spIdx < 0 {
+						action.Params[key] = rest
+						rest = ""
+					} else {
+						action.Params[key] = rest[:spIdx]
+						rest = rest[spIdx:]
+					}
+				}
+			}
+		}
+		actions = append(actions, action)
+	}
+	return actions
 }

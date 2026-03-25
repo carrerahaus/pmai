@@ -23,10 +23,7 @@ var dashboardCmd = &cobra.Command{
 			return err
 		}
 
-		counts, err := db.CountTasksByStatus(projectID)
-		if err != nil {
-			return err
-		}
+		counts, _ := db.CountTasksByStatus(projectID)
 
 		// Header
 		color.Cyan("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -42,16 +39,15 @@ var dashboardCmd = &cobra.Command{
 		}
 
 		fmt.Println("Task Summary")
-		statuses := []string{"backlog", "todo", "in_progress", "review", "done"}
-		for _, s := range statuses {
+		for _, s := range []string{"backlog", "todo", "in_progress", "review", "done"} {
 			c := counts[s]
 			fmt.Printf("  %-14s %d\n", s+":", c)
 		}
-		fmt.Printf("  %-14s %d\n", "─────────────", 0)
+		fmt.Printf("  %-14s\n", "─────────────")
 		fmt.Printf("  %-14s %d\n", "Total:", total)
 		fmt.Println()
 
-		// Progress bar
+		// Progress
 		done := counts["done"]
 		if total > 0 {
 			pct := (done * 100) / total
@@ -66,11 +62,8 @@ var dashboardCmd = &cobra.Command{
 			fmt.Printf("  Progress: %s %d%%\n\n", bar, pct)
 		}
 
-		// Active sprint
-		sprint, err := db.GetActiveSprint(projectID)
-		if err != nil {
-			return err
-		}
+		// Sprint
+		sprint, _ := db.GetActiveSprint(projectID)
 		if sprint != nil {
 			fmt.Printf("Active Sprint: %s\n", sprint.Name)
 			if sprint.Goal != "" {
@@ -80,17 +73,10 @@ var dashboardCmd = &cobra.Command{
 				fmt.Printf("  Ends: %s\n", sprint.EndDate)
 			}
 
-			sprintTasks, err := db.TasksForSprint(sprint.ID)
-			if err == nil && len(sprintTasks) > 0 {
-				sprintDone := 0
-				for _, t := range sprintTasks {
-					if t.Status == "done" {
-						sprintDone++
-					}
-				}
-				sprintTotal := len(sprintTasks)
-				pct := (sprintDone * 100) / sprintTotal
-				filled := (sprintDone * 20) / sprintTotal
+			donePts, totalPts := db.SprintVelocity(sprint.ID)
+			if totalPts > 0 {
+				pct := (donePts * 100) / totalPts
+				filled := (donePts * 20) / totalPts
 				bar := ""
 				for range filled {
 					bar += "█"
@@ -98,17 +84,86 @@ var dashboardCmd = &cobra.Command{
 				for range 20 - filled {
 					bar += "░"
 				}
-				fmt.Printf("  Sprint Progress: %s %d%% (%d/%d)\n", bar, pct, sprintDone, sprintTotal)
+				fmt.Printf("  Velocity: %s %d%% (%d/%d pts)\n", bar, pct, donePts, totalPts)
+			}
+
+			tasks, _ := db.TasksForSprint(sprint.ID)
+			sprintDone := 0
+			for _, t := range tasks {
+				if t.Status == "done" {
+					sprintDone++
+				}
+			}
+			if len(tasks) > 0 {
+				fmt.Printf("  Tasks: %d/%d done\n", sprintDone, len(tasks))
 			}
 			fmt.Println()
 		}
 
+		// Workload
+		workloads, _ := db.TeamWorkload(projectID)
+		if len(workloads) > 0 {
+			fmt.Println("Team Workload")
+			for _, w := range workloads {
+				load := "OK"
+				if w.LoadScore > 1.5 {
+					load = color.RedString("OVERLOADED")
+				} else if w.LoadScore > 1.0 {
+					load = color.YellowString("HIGH")
+				} else if w.OpenTasks == 0 {
+					load = color.HiBlackString("IDLE")
+				}
+				fmt.Printf("  %-20s %d tasks, %d pts (%s, %s) %s\n",
+					w.Member.Name, w.OpenTasks, w.TotalPoints, w.Member.SkillLevel, w.Member.ResponsePattern, load)
+			}
+			fmt.Println()
+		}
+
+		// Milestones
+		milestones, _ := db.ListMilestones(projectID)
+		if len(milestones) > 0 {
+			fmt.Println("Milestones")
+			for _, m := range milestones {
+				status := m.Status
+				extra := ""
+				if m.TargetDate != "" && m.Status == "active" {
+					if t, err := time.Parse("2006-01-02", m.TargetDate); err == nil {
+						days := int(time.Until(t).Hours() / 24)
+						if days < 0 {
+							extra = color.RedString(" (%d days OVERDUE)", -days)
+						} else {
+							extra = fmt.Sprintf(" (%d days left)", days)
+						}
+					}
+				}
+				if m.Status == "completed" {
+					status = color.GreenString("done")
+				}
+				fmt.Printf("  [%s] %s — %s%s\n", status, m.Title, m.TargetDate, extra)
+			}
+			fmt.Println()
+		}
+
+		// Risks
+		risks, _ := db.ListRisks(projectID, "open")
+		if len(risks) > 0 {
+			fmt.Printf("Open Risks: %d\n", len(risks))
+			for _, r := range risks {
+				fmt.Printf("  [%s/%s] %s\n", colorPriority(r.Impact), r.Likelihood, r.Title)
+			}
+			fmt.Println()
+		}
+
+		// Upcoming check-in
+		ci, _ := db.UpcomingCheckIn(projectID)
+		if ci != nil {
+			fmt.Printf("Next Check-in: %s at %s (%dm)\n\n",
+				ci.Title, ci.ScheduledAt.Format("Jan 2 15:04"), ci.Duration)
+		}
+
 		// Recent activity
 		since := time.Now().Add(-24 * time.Hour)
-		recent, err := db.RecentTasks(projectID, since)
-		if err != nil {
-			return err
-		}
+		recent, _ := db.RecentTasks(projectID, since)
 		if len(recent) > 0 {
 			fmt.Println("Recent Activity (24h)")
 			for _, t := range recent {
