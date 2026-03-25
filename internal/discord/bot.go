@@ -345,7 +345,12 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		st := statusES[t.Status]
 		pr := priorityES[t.Priority]
 
-		value := fmt.Sprintf("%s %s · %s · %dpts", emoji, st, pr, t.Estimate)
+		value := ""
+		if t.Description != "" {
+			value = t.Description + "\n"
+		}
+
+		value += fmt.Sprintf("%s %s · %s · %dpts", emoji, st, pr, t.Estimate)
 		if !isDM && t.Assignee != "" {
 			value += " · " + t.Assignee
 		}
