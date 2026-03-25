@@ -199,13 +199,12 @@ func (s *Store) migrate() error {
 		CREATE TABLE IF NOT EXISTS time_entries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			task_id INTEGER NOT NULL,
-			member_id INTEGER NOT NULL,
+			member_id INTEGER DEFAULT 0,
 			started_at DATETIME NOT NULL,
 			ended_at DATETIME,
 			duration INTEGER DEFAULT 0,
 			note TEXT DEFAULT '',
-			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
-			FOREIGN KEY (member_id) REFERENCES team_members(id) ON DELETE CASCADE
+			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 		);
 	`)
 	return err

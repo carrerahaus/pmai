@@ -253,9 +253,12 @@ func (s *Store) TeamWorkload(projectID int64) ([]MemberWorkload, error) {
 			hoursPerWeek = sched.HoursPerWeek
 		}
 
+		// Capacity = hoursPerWeek / 2 (assume ~2h per story point)
+		// Load 1.0 = at capacity, >1.5 = overloaded
+		capacity := float64(hoursPerWeek) / 2.0
 		load := 0.0
-		if hoursPerWeek > 0 {
-			load = float64(pts) / float64(hoursPerWeek) * 40 // normalize to 40h
+		if capacity > 0 {
+			load = float64(pts) / capacity
 		}
 
 		out = append(out, MemberWorkload{
