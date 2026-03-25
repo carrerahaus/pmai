@@ -16,9 +16,11 @@ type Bot struct {
 	store     *store.Store
 	projectID int64
 	channelID string
+	guildID   string
+	ready     chan struct{}
 }
 
-func NewBot(token string, s *store.Store, projectID int64, channelID string) (*Bot, error) {
+func NewBot(token string, s *store.Store, projectID int64, channelID, guildID string) (*Bot, error) {
 	dg, err := discordgo.New("Bot " + token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create discord session: %w", err)
@@ -29,9 +31,16 @@ func NewBot(token string, s *store.Store, projectID int64, channelID string) (*B
 		store:     s,
 		projectID: projectID,
 		channelID: channelID,
+		guildID:   guildID,
+		ready:     make(chan struct{}),
 	}
 
 	dg.AddHandler(bot.interactionHandler)
+	dg.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
+		log.Printf("Discord bot logged in as %s#%s", r.User.Username, r.User.Discriminator)
+		bot.registerCommands()
+		close(bot.ready)
+	})
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentDirectMessages
 
 	return bot, nil
@@ -42,7 +51,8 @@ func (b *Bot) Start() error {
 		return fmt.Errorf("failed to open discord connection: %w", err)
 	}
 
-	b.registerCommands()
+	// Wait for ready
+	<-b.ready
 	return nil
 }
 
@@ -131,10 +141,14 @@ func (b *Bot) registerCommands() {
 	}
 
 	appID := b.session.State.User.ID
+	guildID := b.guildID // guild-specific = instant, global = up to 1h delay
+
 	for _, cmd := range commands {
-		_, err := b.session.ApplicationCommandCreate(appID, "", cmd)
+		_, err := b.session.ApplicationCommandCreate(appID, guildID, cmd)
 		if err != nil {
 			log.Printf("failed to register command %s: %v", cmd.Name, err)
+		} else {
+			log.Printf("registered command: /%s", cmd.Name)
 		}
 	}
 }

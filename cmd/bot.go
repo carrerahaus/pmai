@@ -25,13 +25,14 @@ var discordCmd = &cobra.Command{
 		}
 
 		channelID := os.Getenv("DISCORD_CHANNEL_ID")
+		guildID := os.Getenv("DISCORD_GUILD_ID")
 
 		projectID, err := requireActiveProject()
 		if err != nil {
 			return err
 		}
 
-		bot, err := discordbot.NewBot(token, db, projectID, channelID)
+		bot, err := discordbot.NewBot(token, db, projectID, channelID, guildID)
 		if err != nil {
 			return err
 		}
