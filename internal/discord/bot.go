@@ -150,15 +150,34 @@ func (b *Bot) registerCommands() {
 	}
 
 	appID := b.session.State.User.ID
-	guildID := b.guildID
 
-	for _, cmd := range commands {
-		_, err := b.session.ApplicationCommandCreate(appID, guildID, cmd)
-		if err != nil {
-			log.Printf("failed to register command %s: %v", cmd.Name, err)
-		} else {
-			log.Printf("registered command: /%s", cmd.Name)
+	// Delete old global commands (cleanup)
+	existingGlobal, _ := b.session.ApplicationCommands(appID, "")
+	for _, cmd := range existingGlobal {
+		b.session.ApplicationCommandDelete(appID, "", cmd.ID)
+		log.Printf("deleted old global command: /%s", cmd.Name)
+	}
+
+	// Delete old guild commands
+	if b.guildID != "" {
+		existingGuild, _ := b.session.ApplicationCommands(appID, b.guildID)
+		for _, cmd := range existingGuild {
+			b.session.ApplicationCommandDelete(appID, b.guildID, cmd.ID)
 		}
+	}
+
+	// Register globally (works in DMs) AND per guild (instant in server)
+	for _, cmd := range commands {
+		// Global (for DMs)
+		_, err := b.session.ApplicationCommandCreate(appID, "", cmd)
+		if err != nil {
+			log.Printf("failed to register global /%s: %v", cmd.Name, err)
+		}
+		// Guild (instant)
+		if b.guildID != "" {
+			b.session.ApplicationCommandCreate(appID, b.guildID, cmd)
+		}
+		log.Printf("registered command: /%s", cmd.Name)
 	}
 }
 
@@ -308,6 +327,10 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		return
 	}
 
+	statusEmoji := map[string]string{
+		"backlog": "⚪", "todo": "🔵", "in_progress": "🟡",
+		"review": "🟣", "done": "🟢",
+	}
 	statusES := map[string]string{
 		"backlog": "backlog", "todo": "pendiente", "in_progress": "en progreso",
 		"review": "revisión", "done": "hecho",
@@ -316,36 +339,46 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		"low": "baja", "medium": "media", "high": "alta", "critical": "crítica",
 	}
 
-	var lines []string
+	var fields []*discordgo.MessageEmbedField
 	for _, t := range tasks {
-		blocked := ""
-		if b.store.IsBlocked(t.ID) {
-			blocked = " 🔴 BLOQUEADA"
-		}
+		emoji := statusEmoji[t.Status]
 		st := statusES[t.Status]
 		pr := priorityES[t.Priority]
-		assignee := t.Assignee
-		if assignee == "" {
-			assignee = "sin asignar"
+
+		value := fmt.Sprintf("%s %s · %s · %dpts", emoji, st, pr, t.Estimate)
+		if !isDM && t.Assignee != "" {
+			value += " · " + t.Assignee
 		}
-		lines = append(lines, fmt.Sprintf("`#%d` **%s** [%s · %s · %dpts] @%s%s",
-			t.ID, t.Title, st, pr, t.Estimate, assignee, blocked))
+		if t.DueDate != "" {
+			days := daysUntil(t.DueDate)
+			if days < 0 {
+				value += fmt.Sprintf(" · 🚨 venció hace %dd", -days)
+			} else if days <= 2 {
+				value += fmt.Sprintf(" · ⚠️ vence en %dd", days)
+			} else {
+				value += fmt.Sprintf(" · vence %s", t.DueDate)
+			}
+		}
+		if b.store.IsBlocked(t.ID) {
+			value += " · 🔴 BLOQUEADA"
+		}
+
+		fields = append(fields, &discordgo.MessageEmbedField{
+			Name:  fmt.Sprintf("#%d %s", t.ID, t.Title),
+			Value: value,
+		})
 	}
 
-	desc := strings.Join(lines, "\n")
-	if len(desc) > 4000 {
-		desc = desc[:4000] + "\n..."
-	}
-
-	title := "📋 Tareas"
+	title := "📋 Tareas del proyecto"
 	if isDM {
 		title = "📋 Mis Tareas"
 	}
 
 	embed := &discordgo.MessageEmbed{
-		Title:       title,
-		Description: desc,
-		Color:       0x06B6D4,
+		Title:  title,
+		Color:  0x06B6D4,
+		Fields: fields,
+		Footer: &discordgo.MessageEmbedFooter{Text: fmt.Sprintf("%d tareas", len(tasks))},
 	}
 
 	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
