@@ -91,6 +91,7 @@ func (s *Store) migrate() error {
 			name TEXT NOT NULL,
 			email TEXT DEFAULT '',
 			github_handle TEXT DEFAULT '',
+			discord_id TEXT DEFAULT '',
 			role TEXT DEFAULT '',
 			skill_level TEXT DEFAULT 'mid',
 			response_pattern TEXT DEFAULT 'normal',
@@ -503,11 +504,11 @@ func (s *Store) AssignTaskToSprint(taskID, sprintID int64) error {
 
 // ─── Team Members ────────────────────────────────────────
 
-const memberCols = "id, project_id, name, email, github_handle, role, skill_level, response_pattern, created_at"
+const memberCols = "id, project_id, name, email, github_handle, discord_id, role, skill_level, response_pattern, created_at"
 
 func scanMember(row interface{ Scan(...any) error }) (*models.TeamMember, error) {
 	var m models.TeamMember
-	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.Role, &m.SkillLevel, &m.ResponsePattern, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Email, &m.GithubHandle, &m.DiscordID, &m.Role, &m.SkillLevel, &m.ResponsePattern, &m.CreatedAt)
 	return &m, err
 }
 
@@ -517,6 +518,15 @@ func (s *Store) AddTeamMember(projectID int64, name, email, github, role, skillL
 	}
 	res, err := s.db.Exec("INSERT INTO team_members (project_id, name, email, github_handle, role, skill_level, response_pattern) VALUES (?,?,?,?,?,?,?)",
 		projectID, name, email, github, role, skillLevel, pattern)
+	return s.finishAddMember(res, err)
+}
+
+func (s *Store) SetDiscordID(memberID int64, discordID string) error {
+	_, err := s.db.Exec("UPDATE team_members SET discord_id = ? WHERE id = ?", discordID, memberID)
+	return err
+}
+
+func (s *Store) finishAddMember(res interface{ LastInsertId() (int64, error) }, err error) (*models.TeamMember, error) {
 	if err != nil {
 		return nil, err
 	}

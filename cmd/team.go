@@ -200,6 +200,35 @@ var teamWorkloadCmd = &cobra.Command{
 	},
 }
 
+var teamDiscordCmd = &cobra.Command{
+	Use:   "discord <name> --id <discord-user-id>",
+	Short: "Set a member's Discord user ID for DMs",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		projectID, err := requireActiveProject()
+		if err != nil {
+			return err
+		}
+
+		m, err := db.GetTeamMemberByName(projectID, args[0])
+		if err != nil {
+			return fmt.Errorf("member %q not found", args[0])
+		}
+
+		discordID, _ := cmd.Flags().GetString("id")
+		if discordID == "" {
+			return fmt.Errorf("--id required")
+		}
+
+		if err := db.SetDiscordID(m.ID, discordID); err != nil {
+			return err
+		}
+
+		color.Green("Discord ID set for %s: %s", m.Name, discordID)
+		return nil
+	},
+}
+
 func init() {
 	teamAddCmd.Flags().StringP("email", "e", "", "Email")
 	teamAddCmd.Flags().StringP("github", "g", "", "GitHub handle")
@@ -216,6 +245,8 @@ func init() {
 	teamDayoffCmd.Flags().String("date", "", "Date (YYYY-MM-DD)")
 	teamDayoffCmd.Flags().String("reason", "", "Reason")
 
+	teamDiscordCmd.Flags().String("id", "", "Discord user ID")
+
 	teamCmd.AddCommand(teamAddCmd)
 	teamCmd.AddCommand(teamListCmd)
 	teamCmd.AddCommand(teamRemoveCmd)
@@ -223,4 +254,5 @@ func init() {
 	teamCmd.AddCommand(teamDayoffCmd)
 	teamCmd.AddCommand(teamAvailabilityCmd)
 	teamCmd.AddCommand(teamWorkloadCmd)
+	teamCmd.AddCommand(teamDiscordCmd)
 }

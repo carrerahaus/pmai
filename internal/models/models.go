@@ -46,6 +46,7 @@ type TeamMember struct {
 	Name            string
 	Email           string
 	GithubHandle    string
+	DiscordID       string
 	Role            string
 	SkillLevel      string // junior, mid, senior, lead
 	ResponsePattern string // fast, normal, slow, unresponsive

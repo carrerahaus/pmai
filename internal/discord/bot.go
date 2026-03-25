@@ -3,7 +3,6 @@ package discord
 import (
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 	"time"
 
@@ -631,13 +630,5 @@ func (b *Bot) GetMemberDiscordID(memberName string) string {
 	if err != nil {
 		return ""
 	}
-	if len(m.Email) > 15 && isNumeric(m.Email) {
-		return m.Email
-	}
-	return ""
-}
-
-func isNumeric(s string) bool {
-	_, err := strconv.ParseUint(s, 10, 64)
-	return err == nil
+	return m.DiscordID
 }
