@@ -55,6 +55,14 @@ func (s *Store) RemoveDayOff(id int64) error {
 }
 
 // IsAvailable checks if a member is available at a given time
+type MemberScheduleInfo struct {
+	Timezone  string
+	WorkStart string
+	WorkEnd   string
+	WorkDays  string
+	Hours     int
+}
+
 func (s *Store) IsAvailable(memberID int64, at time.Time) bool {
 	sched, err := s.GetSchedule(memberID)
 	if err != nil || sched == nil {

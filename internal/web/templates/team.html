@@ -1,0 +1,51 @@
+{{define "content"}}
+<h2 class="text-2xl font-bold mb-6">Team</h2>
+
+<div class="grid grid-cols-2 gap-4">
+  {{range .Members}}
+  <div class="bg-slate-900 rounded-xl p-5 border border-slate-800">
+    <div class="flex items-start justify-between">
+      <div>
+        <h3 class="text-lg font-bold">{{.Workload.Member.Name}}</h3>
+        <p class="text-sm text-slate-400">{{.Workload.Member.Role}}</p>
+      </div>
+      <div class="flex items-center gap-2">
+        {{if .Available}}
+        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+        <span class="text-xs text-emerald-400">Online</span>
+        {{else}}
+        <span class="w-2 h-2 rounded-full bg-slate-600"></span>
+        <span class="text-xs text-slate-500">Offline</span>
+        {{end}}
+      </div>
+    </div>
+
+    <div class="flex gap-2 mt-3">
+      <span class="text-xs px-2 py-1 rounded-full bg-{{skillColor .Workload.Member.SkillLevel}}-900/50 text-{{skillColor .Workload.Member.SkillLevel}}-300 border border-{{skillColor .Workload.Member.SkillLevel}}-800">{{.Workload.Member.SkillLevel}}</span>
+      <span class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-300">{{.Workload.Member.ResponsePattern}}</span>
+      <span class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-400">@{{.Workload.Member.GithubHandle}}</span>
+    </div>
+
+    {{if .Schedule}}
+    <div class="mt-3 text-xs text-slate-400">
+      <span>{{.Schedule.Timezone}}</span> ·
+      <span>{{.Schedule.WorkStart}}–{{.Schedule.WorkEnd}}</span> ·
+      <span>{{.Schedule.Hours}}h/wk</span>
+    </div>
+    {{end}}
+
+    <div class="mt-4">
+      <div class="flex justify-between text-sm mb-1">
+        <span>{{.Workload.OpenTasks}} tasks · {{.Workload.TotalPoints}} pts</span>
+        <span class="{{if gt .Workload.LoadScore 1.5}}text-red-400{{else if gt .Workload.LoadScore 1.0}}text-amber-400{{else}}text-emerald-400{{end}}">
+          {{if gt .Workload.LoadScore 1.5}}Overloaded{{else if gt .Workload.LoadScore 1.0}}High{{else if eq .Workload.OpenTasks 0}}Idle{{else}}OK{{end}}
+        </span>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-2">
+        <div class="h-2 rounded-full {{if gt .Workload.LoadScore 1.5}}bg-red-500{{else if gt .Workload.LoadScore 1.0}}bg-amber-500{{else}}bg-emerald-500{{end}}" style="width: {{if gt .Workload.OpenTasks 0}}{{pct .Workload.TotalPoints 20}}{{else}}0{{end}}%"></div>
+      </div>
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}

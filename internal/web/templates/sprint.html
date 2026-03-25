@@ -1,0 +1,56 @@
+{{define "content"}}
+<div class="mb-6">
+  <h2 class="text-2xl font-bold">{{.Sprint.Name}}</h2>
+  {{if .Sprint.Goal}}<p class="text-slate-400 mt-1">{{.Sprint.Goal}}</p>{{end}}
+  <div class="flex items-center gap-6 mt-3">
+    <div class="flex-1">
+      <div class="flex justify-between text-sm text-slate-400 mb-1">
+        <span>{{.DonePts}}/{{.TotalPts}} pts</span>
+        <span>{{pct .DonePts .TotalPts}}%</span>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-3">
+        <div class="bg-cyan-500 h-3 rounded-full transition-all" style="width: {{pct .DonePts .TotalPts}}%"></div>
+      </div>
+    </div>
+    <div class="text-sm text-slate-400">
+      {{shortDate .Sprint.StartDate}} → {{shortDate .Sprint.EndDate}}
+      {{$days := daysUntil .Sprint.EndDate}}
+      {{if gt $days 0}}<span class="text-cyan-400 ml-2">{{$days}}d left</span>{{end}}
+    </div>
+  </div>
+</div>
+
+<!-- Kanban -->
+<div class="grid grid-cols-5 gap-4">
+  {{range $status := .Statuses}}
+  <div class="kanban-col">
+    <div class="flex items-center gap-2 mb-3">
+      <span class="w-2 h-2 rounded-full bg-{{statusColor $status}}-500"></span>
+      <h3 class="text-xs font-semibold text-slate-400 uppercase">{{replace $status "_" " "}}</h3>
+      <span class="text-xs text-slate-500">({{len (index $.Columns $status)}})</span>
+    </div>
+    <div class="space-y-2">
+      {{range index $.Columns $status}}
+      <div class="bg-slate-900 rounded-lg p-3 border border-slate-800 hover:border-slate-700 transition group">
+        <div class="flex items-start justify-between">
+          <p class="text-sm font-medium">{{.Task.Title}}</p>
+          <span class="text-xs text-slate-500">#{{.Task.ID}}</span>
+        </div>
+        <div class="flex items-center gap-2 mt-2 flex-wrap">
+          <span class="text-xs px-1.5 py-0.5 rounded bg-{{priorityColor .Task.Priority}}-900/50 text-{{priorityColor .Task.Priority}}-300">{{.Task.Priority}}</span>
+          <span class="text-xs text-slate-500">{{.Task.Complexity}}</span>
+          {{if gt .Task.Estimate 0}}<span class="text-xs text-slate-400">{{.Task.Estimate}}pts</span>{{end}}
+          {{if .Task.Assignee}}<span class="text-xs text-slate-400">@{{.Task.Assignee}}</span>{{end}}
+          {{if .Blocked}}<span class="text-xs px-1.5 py-0.5 rounded bg-red-900 text-red-300">BLOCKED</span>{{end}}
+        </div>
+        <div class="hidden group-hover:flex gap-1 mt-2 pt-2 border-t border-slate-800">
+          {{if ne $status "backlog"}}<form hx-post="/api/tasks/{{.Task.ID}}/move" class="inline"><input type="hidden" name="status" value="{{if eq $status "todo"}}backlog{{else if eq $status "in_progress"}}todo{{else if eq $status "review"}}in_progress{{else if eq $status "done"}}review{{end}}"><button class="text-xs px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded">&larr;</button></form>{{end}}
+          {{if ne $status "done"}}<form hx-post="/api/tasks/{{.Task.ID}}/move" class="inline"><input type="hidden" name="status" value="{{if eq $status "backlog"}}todo{{else if eq $status "todo"}}in_progress{{else if eq $status "in_progress"}}review{{else if eq $status "review"}}done{{end}}"><button class="text-xs px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded">&rarr;</button></form>{{end}}
+        </div>
+      </div>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+</div>
+{{end}}

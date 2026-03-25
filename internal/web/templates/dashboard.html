@@ -1,0 +1,137 @@
+{{define "content"}}
+<h2 class="text-2xl font-bold mb-6">Dashboard</h2>
+
+<!-- Task Summary Cards -->
+<div class="grid grid-cols-5 gap-3 mb-6">
+  {{range $status := (list "backlog" "todo" "in_progress" "review" "done")}}
+  <div class="bg-slate-900 rounded-xl p-4 border border-slate-800">
+    <p class="text-xs text-slate-400 uppercase tracking-wide">{{replace $status "_" " "}}</p>
+    <p class="text-2xl font-bold mt-1">{{index $.Counts $status}}</p>
+  </div>
+  {{end}}
+</div>
+
+<div class="grid grid-cols-3 gap-6">
+  <!-- Sprint Progress -->
+  <div class="col-span-2 bg-slate-900 rounded-xl p-5 border border-slate-800">
+    {{if .SprintData}}
+    <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Active Sprint</h3>
+    <p class="text-lg font-bold">{{.SprintData.Sprint.Name}}</p>
+    {{if .SprintData.Sprint.Goal}}<p class="text-sm text-slate-400 mt-1">{{.SprintData.Sprint.Goal}}</p>{{end}}
+    <div class="mt-4">
+      <div class="flex justify-between text-sm text-slate-400 mb-1">
+        <span>{{.SprintData.DoneTasks}}/{{.SprintData.TotalTasks}} tasks</span>
+        <span>{{.SprintData.DonePts}}/{{.SprintData.TotalPts}} pts</span>
+      </div>
+      <div class="w-full bg-slate-800 rounded-full h-3">
+        <div class="bg-cyan-500 h-3 rounded-full transition-all" style="width: {{pct .SprintData.DonePts .SprintData.TotalPts}}%"></div>
+      </div>
+    </div>
+    <div class="flex gap-4 mt-3 text-sm text-slate-400">
+      <span>{{shortDate .SprintData.Sprint.StartDate}} → {{shortDate .SprintData.Sprint.EndDate}}</span>
+      {{$days := daysUntil .SprintData.Sprint.EndDate}}
+      {{if gt $days 0}}<span class="text-cyan-400">{{$days}} days left</span>
+      {{else}}<span class="text-red-400">Overdue</span>{{end}}
+    </div>
+    {{else}}
+    <p class="text-slate-500">No active sprint</p>
+    {{end}}
+  </div>
+
+  <!-- Upcoming Check-in -->
+  <div class="bg-slate-900 rounded-xl p-5 border border-slate-800">
+    <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Next Check-in</h3>
+    {{if .CheckIn}}
+    <p class="text-lg font-bold">{{.CheckIn.Title}}</p>
+    <p class="text-sm text-cyan-400 mt-1">{{fmtDate .CheckIn.ScheduledAt}}</p>
+    <p class="text-sm text-slate-400 mt-1">{{.CheckIn.Duration}}m · {{.CheckIn.Attendees}}</p>
+    {{else}}
+    <p class="text-slate-500">None scheduled</p>
+    {{end}}
+  </div>
+</div>
+
+<!-- Team Workload + Milestones + Risks -->
+<div class="grid grid-cols-3 gap-6 mt-6">
+  <!-- Workload -->
+  <div class="bg-slate-900 rounded-xl p-5 border border-slate-800">
+    <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Team Workload</h3>
+    <div class="space-y-3">
+      {{range .Workloads}}
+      <div>
+        <div class="flex justify-between text-sm mb-1">
+          <span>{{.Member.Name}}</span>
+          <span class="text-slate-400">{{.TotalPoints}} pts</span>
+        </div>
+        <div class="w-full bg-slate-800 rounded-full h-2">
+          {{$width := 0}}
+          {{if gt .LoadScore 0.0}}
+            {{$width = pct (int (mul .LoadScore 50.0)) 100}}
+            {{if gt $width 100}}{{$width = 100}}{{end}}
+          {{end}}
+          <div class="h-2 rounded-full transition-all {{if gt .LoadScore 1.5}}bg-red-500{{else if gt .LoadScore 1.0}}bg-amber-500{{else}}bg-emerald-500{{end}}" style="width: {{$width}}%"></div>
+        </div>
+      </div>
+      {{end}}
+    </div>
+  </div>
+
+  <!-- Milestones -->
+  <div class="bg-slate-900 rounded-xl p-5 border border-slate-800">
+    <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Milestones</h3>
+    {{if .Milestones}}
+    <div class="space-y-3">
+      {{range .Milestones}}
+      <div class="flex justify-between items-center">
+        <div>
+          <p class="text-sm font-medium">{{.Title}}</p>
+          <p class="text-xs text-slate-400">{{shortDate .TargetDate}}</p>
+        </div>
+        {{$days := daysUntil .TargetDate}}
+        {{if eq .Status "completed"}}
+        <span class="text-xs px-2 py-1 rounded-full bg-emerald-900 text-emerald-300">Done</span>
+        {{else if lt $days 0}}
+        <span class="text-xs px-2 py-1 rounded-full bg-red-900 text-red-300">Overdue</span>
+        {{else if lt $days 7}}
+        <span class="text-xs px-2 py-1 rounded-full bg-amber-900 text-amber-300">{{$days}}d</span>
+        {{else}}
+        <span class="text-xs px-2 py-1 rounded-full bg-slate-800 text-slate-300">{{$days}}d</span>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+    {{else}}<p class="text-slate-500 text-sm">None</p>{{end}}
+  </div>
+
+  <!-- Risks -->
+  <div class="bg-slate-900 rounded-xl p-5 border border-slate-800">
+    <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Open Risks ({{len .Risks}})</h3>
+    {{if .Risks}}
+    <div class="space-y-2">
+      {{range .Risks}}
+      <div class="flex items-start gap-2">
+        <span class="text-xs px-1.5 py-0.5 rounded {{if eq .Impact "critical"}}bg-red-900 text-red-300{{else if eq .Impact "high"}}bg-orange-900 text-orange-300{{else}}bg-slate-800 text-slate-300{{end}}">{{.Impact}}</span>
+        <p class="text-sm">{{truncate .Title 30}}</p>
+      </div>
+      {{end}}
+    </div>
+    {{else}}<p class="text-slate-500 text-sm">No open risks</p>{{end}}
+  </div>
+</div>
+
+<!-- Recent Activity -->
+{{if .Recent}}
+<div class="mt-6 bg-slate-900 rounded-xl p-5 border border-slate-800">
+  <h3 class="text-sm font-semibold text-slate-400 uppercase mb-3">Recent Activity</h3>
+  <div class="space-y-2">
+    {{range .Recent}}
+    <div class="flex items-center gap-3 text-sm">
+      <span class="px-2 py-0.5 rounded text-xs bg-{{statusColor .Status}}-900/50 text-{{statusColor .Status}}-300">{{replace .Status "_" " "}}</span>
+      <span class="font-medium">#{{.ID}} {{.Title}}</span>
+      {{if .Assignee}}<span class="text-slate-400">@{{.Assignee}}</span>{{end}}
+    </div>
+    {{end}}
+  </div>
+</div>
+{{end}}
+{{end}}

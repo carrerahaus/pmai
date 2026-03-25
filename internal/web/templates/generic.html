@@ -1,0 +1,66 @@
+{{define "content"}}
+{{if eq .Page "risks"}}
+<h2 class="text-2xl font-bold mb-6">Risk Register</h2>
+<div class="space-y-3">
+  {{range .Risks}}
+  <div class="bg-slate-900 rounded-lg p-4 border border-slate-800 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <span class="text-xs px-2 py-1 rounded {{if eq .Impact "critical"}}bg-red-900 text-red-300{{else if eq .Impact "high"}}bg-orange-900 text-orange-300{{else}}bg-slate-800 text-slate-300{{end}}">{{.Impact}}</span>
+      <span class="text-xs px-2 py-1 rounded bg-slate-800 text-slate-400">{{.Likelihood}}</span>
+      <div>
+        <p class="font-medium">{{.Title}}</p>
+        {{if .Mitigation}}<p class="text-sm text-slate-400 mt-0.5">Mitigation: {{.Mitigation}}</p>{{end}}
+      </div>
+    </div>
+    <div class="text-right">
+      <span class="text-xs px-2 py-1 rounded {{if eq .Status "open"}}bg-amber-900 text-amber-300{{else}}bg-emerald-900 text-emerald-300{{end}}">{{.Status}}</span>
+      {{if .Owner}}<p class="text-xs text-slate-500 mt-1">{{.Owner}}</p>{{end}}
+    </div>
+  </div>
+  {{end}}
+  {{if not .Risks}}<p class="text-slate-500">No risks registered.</p>{{end}}
+</div>
+
+{{else if eq .Page "decisions"}}
+<h2 class="text-2xl font-bold mb-6">Decision Log</h2>
+<div class="space-y-3">
+  {{range .Decisions}}
+  <div class="bg-slate-900 rounded-lg p-4 border border-slate-800">
+    <div class="flex items-start justify-between">
+      <p class="font-medium">{{.Title}}</p>
+      <span class="text-xs text-slate-500">{{fmtDate .DecidedAt}}</span>
+    </div>
+    {{if .Context}}<p class="text-sm text-slate-400 mt-1">Context: {{.Context}}</p>{{end}}
+    {{if .Decision}}<p class="text-sm text-cyan-400 mt-1">Decision: {{.Decision}}</p>{{end}}
+    {{if .DecidedBy}}<p class="text-xs text-slate-500 mt-1">By: {{.DecidedBy}}</p>{{end}}
+  </div>
+  {{end}}
+  {{if not .Decisions}}<p class="text-slate-500">No decisions recorded.</p>{{end}}
+</div>
+
+{{else if eq .Page "milestones"}}
+<h2 class="text-2xl font-bold mb-6">Milestones</h2>
+<div class="space-y-3">
+  {{range .Milestones}}
+  <div class="bg-slate-900 rounded-lg p-4 border border-slate-800 flex items-center justify-between">
+    <div>
+      <p class="font-medium">{{.Title}}</p>
+      {{if .Description}}<p class="text-sm text-slate-400 mt-0.5">{{.Description}}</p>{{end}}
+    </div>
+    <div class="text-right">
+      <p class="text-sm">{{shortDate .TargetDate}}</p>
+      {{$days := daysUntil .TargetDate}}
+      {{if eq .Status "completed"}}
+      <span class="text-xs px-2 py-1 rounded bg-emerald-900 text-emerald-300">Completed</span>
+      {{else if lt $days 0}}
+      <span class="text-xs px-2 py-1 rounded bg-red-900 text-red-300">{{$days}}d overdue</span>
+      {{else}}
+      <span class="text-xs px-2 py-1 rounded bg-slate-800 text-slate-300">{{$days}} days</span>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+  {{if not .Milestones}}<p class="text-slate-500">No milestones.</p>{{end}}
+</div>
+{{end}}
+{{end}}

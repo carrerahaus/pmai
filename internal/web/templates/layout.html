@@ -1,0 +1,44 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PMAI — {{.Project.Name}}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; }
+    .kanban-col { min-height: 200px; }
+  </style>
+</head>
+<body class="h-full bg-slate-950 text-slate-200">
+  <div class="flex h-full">
+    <!-- Sidebar -->
+    <nav class="w-56 bg-slate-900 border-r border-slate-800 flex flex-col">
+      <div class="p-4 border-b border-slate-800">
+        <h1 class="text-lg font-bold text-cyan-400">PMAI</h1>
+        <p class="text-xs text-slate-400 mt-1">{{.Project.Name}}</p>
+      </div>
+      <div class="flex-1 p-3 space-y-1">
+        {{$page := .Page}}
+        <a href="/" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "dashboard"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Dashboard</a>
+        <a href="/tasks" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "tasks"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Tasks</a>
+        <a href="/sprint" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "sprint"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Sprint Board</a>
+        <a href="/team" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "team"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Team</a>
+        <hr class="border-slate-800 my-2">
+        <a href="/milestones" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "milestones"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Milestones</a>
+        <a href="/risks" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "risks"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Risks</a>
+        <a href="/decisions" class="block px-3 py-2 rounded-lg text-sm {{if eq $page "decisions"}}bg-slate-800 text-white{{else}}text-slate-400 hover:text-white hover:bg-slate-800{{end}}">Decisions</a>
+      </div>
+      <div class="p-3 border-t border-slate-800">
+        <p class="text-xs text-slate-500">{{.Project.Status}} {{if .Project.Repo}}· {{.Project.Repo}}{{end}}</p>
+      </div>
+    </nav>
+
+    <!-- Main -->
+    <main class="flex-1 overflow-y-auto p-6">
+      {{template "content" .}}
+    </main>
+  </div>
+</body>
+</html>{{end}}
