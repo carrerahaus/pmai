@@ -24,9 +24,15 @@ type organizeSession struct {
 	dmChanID string
 }
 
-// StartOrganizeMode begins a planning session for the boss
+// StartOrganizeMode begins a planning session for the boss (DM only)
 func (b *Bot) StartOrganizeMode(s *discordgo.Session, i *discordgo.InteractionCreate, bossID string) {
-	userID := i.Member.User.ID
+	// Must be in DM
+	if i.GuildID != "" {
+		respond(s, i, "Este comando solo funciona en mi DM. Escríbeme por privado.")
+		return
+	}
+
+	userID := ""
 	if i.User != nil {
 		userID = i.User.ID
 	}
@@ -195,6 +201,16 @@ func (b *Bot) executeAction(action ai.Action) string {
 	case "move_task":
 		id, _ := strconv.ParseInt(action.Params["id"], 10, 64)
 		status := action.Params["status"]
+		// Normalize status — AI sometimes says "completed" instead of "done"
+		statusMap := map[string]string{
+			"completed": "done", "complete": "done", "completado": "done", "completada": "done",
+			"hecho": "done", "hecha": "done", "terminado": "done", "terminada": "done",
+			"pendiente": "todo", "en_progreso": "in_progress", "en progreso": "in_progress",
+			"revisión": "review", "revision": "review",
+		}
+		if mapped, ok := statusMap[status]; ok {
+			status = mapped
+		}
 		if err := b.store.UpdateTaskStatus(id, status); err != nil {
 			return fmt.Sprintf("❌ Error moviendo #%d: %v", id, err)
 		}
