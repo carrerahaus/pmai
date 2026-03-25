@@ -148,6 +148,9 @@ var projectInfoCmd = &cobra.Command{
 		color.Cyan("Project: %s", p.Name)
 		fmt.Printf("Description: %s\n", p.Description)
 		fmt.Printf("Status: %s\n", p.Status)
+		if p.Repo != "" {
+			fmt.Printf("Repo: %s\n", p.Repo)
+		}
 		fmt.Printf("Created: %s\n", p.CreatedAt.Format("2006-01-02 15:04"))
 		fmt.Println()
 
@@ -176,6 +179,24 @@ func init() {
 	projectCmd.AddCommand(projectDeleteCmd)
 	projectCmd.AddCommand(projectArchiveCmd)
 	projectCmd.AddCommand(projectInfoCmd)
+	projectCmd.AddCommand(projectLinkCmd)
+}
+
+var projectLinkCmd = &cobra.Command{
+	Use:   "link <owner/repo>",
+	Short: "Link a GitHub repo to the active project",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		projectID, err := requireActiveProject()
+		if err != nil {
+			return err
+		}
+		if err := db.LinkRepo(projectID, args[0]); err != nil {
+			return err
+		}
+		color.Green("Linked repo %s to active project", args[0])
+		return nil
+	},
 }
 
 func truncate(s string, max int) string {

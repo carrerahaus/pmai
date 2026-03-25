@@ -48,6 +48,7 @@ func init() {
 	rootCmd.AddCommand(sprintCmd)
 	rootCmd.AddCommand(aiCmd)
 	rootCmd.AddCommand(dashboardCmd)
+	rootCmd.AddCommand(teamCmd)
 }
 
 func requireActiveProject() (int64, error) {

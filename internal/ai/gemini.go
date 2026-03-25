@@ -45,6 +45,8 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 	return result, nil
 }
 
+// --- Product Management ---
+
 func (c *Client) PRD(ctx context.Context, brief, projectContext string) (string, error) {
 	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a detailed Product Requirements Document (PRD) based on the following brief.
 
@@ -153,6 +155,97 @@ Generate a brief standup report:
 4. Any blockers or concerns
 
 Keep it concise — this should take 2 minutes to read.`, projectContext)
+
+	return c.Generate(ctx, prompt)
+}
+
+// --- Async Coordination ---
+
+func (c *Client) AssignmentMessage(ctx context.Context, memberName, memberRole, taskTitle, taskDesc, taskPriority string) (string, error) {
+	prompt := fmt.Sprintf(`You are a friendly but professional product manager. Write a SHORT task assignment message (2-3 sentences max) for a team member.
+
+Team member: %s (%s)
+Task: %s
+Description: %s
+Priority: %s
+
+Be warm, concise, and clear about what's expected. Don't be robotic. No subject line, just the message body.`, memberName, memberRole, taskTitle, taskDesc, taskPriority)
+
+	return c.Generate(ctx, prompt)
+}
+
+func (c *Client) FollowUp(ctx context.Context, memberName, memberRole, taskTitle, taskPriority string, attempt int, daysSinceAssign int, responsePattern string) (string, error) {
+	tone := "gentle and friendly"
+	instruction := "Send a casual check-in. Ask if they need help or have questions."
+
+	switch attempt {
+	case 1:
+		tone = "friendly but slightly more direct"
+		instruction = "Politely ask for a status update. Offer help if they're blocked."
+	case 2:
+		tone = "professional and direct, but still respectful"
+		instruction = "Clearly state that the task needs attention. Ask for an ETA. Mention the sprint depends on it. Do NOT be aggressive or passive-aggressive."
+	case 3:
+		tone = "warm but honest"
+		instruction = "Let them know you'll need to escalate or reassign if you don't hear back. Frame it as wanting to help, not as a threat."
+	}
+
+	prompt := fmt.Sprintf(`You are a product manager. Write a SHORT follow-up message (2-3 sentences max) to a team member about their task.
+
+Team member: %s (%s)
+Their communication style: %s responder
+Task: %s (priority: %s)
+Days since assigned: %d
+Follow-up attempt: %d of 3
+
+Tone: %s
+Instructions: %s
+
+IMPORTANT: Never be harassing, passive-aggressive, or threatening. Be human. No subject line.`, memberName, memberRole, responsePattern, taskTitle, taskPriority, daysSinceAssign, attempt, tone, instruction)
+
+	return c.Generate(ctx, prompt)
+}
+
+func (c *Client) CoordinationAnalysis(ctx context.Context, projectContext, activitySummary, messageHistory string) (string, error) {
+	prompt := fmt.Sprintf(`You are an experienced product manager coordinating an async remote team. Analyze the current project state and provide coordination recommendations.
+
+PROJECT STATE:
+%s
+
+RECENT ACTIVITY:
+%s
+
+MESSAGE HISTORY:
+%s
+
+Provide a brief coordination analysis:
+1. Team Status - who's on track, who needs attention
+2. Blockers & Risks - what could derail the sprint
+3. Recommendations - specific actions to take (reassign tasks, adjust scope, etc.)
+4. Communication Plan - who to follow up with and how
+
+Keep it actionable and concise. Reference specific tasks and people.`, projectContext, activitySummary, messageHistory)
+
+	return c.Generate(ctx, prompt)
+}
+
+func (c *Client) SprintRetro(ctx context.Context, projectContext, messageHistory string) (string, error) {
+	prompt := fmt.Sprintf(`You are an experienced product manager. Generate a sprint retrospective based on the project data and communication history.
+
+PROJECT STATE:
+%s
+
+COMMUNICATION HISTORY:
+%s
+
+Generate a retrospective with:
+1. What went well
+2. What didn't go well
+3. Team dynamics observations (response patterns, collaboration)
+4. Actionable improvements for next sprint
+5. Individual notes (constructive, supportive)
+
+Be fair, constructive, and specific. Focus on process improvement, not blame.`, projectContext, messageHistory)
 
 	return c.Generate(ctx, prompt)
 }
