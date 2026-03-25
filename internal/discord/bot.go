@@ -50,8 +50,6 @@ func (b *Bot) Start() error {
 	if err := b.session.Open(); err != nil {
 		return fmt.Errorf("failed to open discord connection: %w", err)
 	}
-
-	// Wait for ready
 	<-b.ready
 	return nil
 }
@@ -64,84 +62,84 @@ func (b *Bot) Session() *discordgo.Session {
 	return b.session
 }
 
-// ── Slash Commands Registration ─────────────────────────
+// ── Registro de Slash Commands ──────────────────────────
 
 func (b *Bot) registerCommands() {
 	commands := []*discordgo.ApplicationCommand{
 		{
-			Name:        "status",
-			Description: "Show project dashboard",
+			Name:        "estado",
+			Description: "Ver el dashboard del proyecto",
 		},
 		{
-			Name:        "tasks",
-			Description: "List current tasks",
+			Name:        "tareas",
+			Description: "Listar tareas del proyecto",
 			Options: []*discordgo.ApplicationCommandOption{
 				{
 					Type:        discordgo.ApplicationCommandOptionString,
-					Name:        "status",
-					Description: "Filter by status",
+					Name:        "estado",
+					Description: "Filtrar por estado",
 					Required:    false,
 					Choices: []*discordgo.ApplicationCommandOptionChoice{
 						{Name: "backlog", Value: "backlog"},
-						{Name: "todo", Value: "todo"},
-						{Name: "in_progress", Value: "in_progress"},
-						{Name: "review", Value: "review"},
-						{Name: "done", Value: "done"},
+						{Name: "pendiente", Value: "todo"},
+						{Name: "en progreso", Value: "in_progress"},
+						{Name: "revisión", Value: "review"},
+						{Name: "hecho", Value: "done"},
 					},
 				},
 			},
 		},
 		{
-			Name:        "board",
-			Description: "Show sprint board",
+			Name:        "tablero",
+			Description: "Ver el tablero del sprint actual",
 		},
 		{
-			Name:        "team",
-			Description: "Show team overview",
+			Name:        "equipo",
+			Description: "Ver el equipo y carga de trabajo",
 		},
 		{
-			Name:        "task-create",
-			Description: "Create a new task",
+			Name:        "crear-tarea",
+			Description: "Crear una nueva tarea",
 			Options: []*discordgo.ApplicationCommandOption{
-				{Type: discordgo.ApplicationCommandOptionString, Name: "title", Description: "Task title", Required: true},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "titulo", Description: "Título de la tarea", Required: true},
 				{
-					Type: discordgo.ApplicationCommandOptionString, Name: "priority", Description: "Priority", Required: false,
+					Type: discordgo.ApplicationCommandOptionString, Name: "prioridad", Description: "Prioridad", Required: false,
 					Choices: []*discordgo.ApplicationCommandOptionChoice{
-						{Name: "low", Value: "low"},
-						{Name: "medium", Value: "medium"},
-						{Name: "high", Value: "high"},
-						{Name: "critical", Value: "critical"},
+						{Name: "baja", Value: "low"},
+						{Name: "media", Value: "medium"},
+						{Name: "alta", Value: "high"},
+						{Name: "crítica", Value: "critical"},
 					},
 				},
-				{Type: discordgo.ApplicationCommandOptionString, Name: "assignee", Description: "Assignee name", Required: false},
-				{Type: discordgo.ApplicationCommandOptionInteger, Name: "estimate", Description: "Story points", Required: false},
+				{Type: discordgo.ApplicationCommandOptionString, Name: "asignado", Description: "Nombre del asignado", Required: false},
+				{Type: discordgo.ApplicationCommandOptionInteger, Name: "puntos", Description: "Story points", Required: false},
 			},
 		},
 		{
-			Name:        "task-move",
-			Description: "Move a task to a new status",
+			Name:        "mover-tarea",
+			Description: "Mover una tarea a otro estado",
 			Options: []*discordgo.ApplicationCommandOption{
-				{Type: discordgo.ApplicationCommandOptionInteger, Name: "id", Description: "Task ID", Required: true},
+				{Type: discordgo.ApplicationCommandOptionInteger, Name: "id", Description: "ID de la tarea", Required: true},
 				{
-					Type: discordgo.ApplicationCommandOptionString, Name: "status", Description: "New status", Required: true,
+					Type: discordgo.ApplicationCommandOptionString, Name: "estado", Description: "Nuevo estado", Required: true,
 					Choices: []*discordgo.ApplicationCommandOptionChoice{
 						{Name: "backlog", Value: "backlog"},
-						{Name: "todo", Value: "todo"},
-						{Name: "in_progress", Value: "in_progress"},
-						{Name: "review", Value: "review"},
-						{Name: "done", Value: "done"},
+						{Name: "pendiente", Value: "todo"},
+						{Name: "en progreso", Value: "in_progress"},
+						{Name: "revisión", Value: "review"},
+						{Name: "hecho", Value: "done"},
 					},
 				},
 			},
 		},
 		{
-			Name:        "workload",
-			Description: "Show team workload",
+			Name:        "carga",
+			Description: "Ver la carga de trabajo del equipo",
 		},
 	}
 
 	appID := b.session.State.User.ID
-	guildID := b.guildID // guild-specific = instant, global = up to 1h delay
+	guildID := b.guildID
 
 	for _, cmd := range commands {
 		_, err := b.session.ApplicationCommandCreate(appID, guildID, cmd)
@@ -153,7 +151,7 @@ func (b *Bot) registerCommands() {
 	}
 }
 
-// ── Interaction Handler ─────────────────────────────────
+// ── Handler de Interacciones ────────────────────────────
 
 func (b *Bot) interactionHandler(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	if i.Type != discordgo.InteractionApplicationCommand {
@@ -163,24 +161,22 @@ func (b *Bot) interactionHandler(s *discordgo.Session, i *discordgo.InteractionC
 	data := i.ApplicationCommandData()
 
 	switch data.Name {
-	case "status":
+	case "estado":
 		b.cmdStatus(s, i)
-	case "tasks":
+	case "tareas":
 		b.cmdTasks(s, i)
-	case "board":
+	case "tablero":
 		b.cmdBoard(s, i)
-	case "team":
+	case "equipo", "carga":
 		b.cmdTeam(s, i)
-	case "task-create":
+	case "crear-tarea":
 		b.cmdTaskCreate(s, i)
-	case "task-move":
+	case "mover-tarea":
 		b.cmdTaskMove(s, i)
-	case "workload":
-		b.cmdWorkload(s, i)
 	}
 }
 
-// ── Command Implementations ─────────────────────────────
+// ── Comandos ────────────────────────────────────────────
 
 func (b *Bot) cmdStatus(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	project, _ := b.store.GetProject(b.projectID)
@@ -199,11 +195,11 @@ func (b *Bot) cmdStatus(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		pct = (done * 100) / total
 	}
 
-	taskSummary := fmt.Sprintf("```\nBacklog:     %d\nTodo:        %d\nIn Progress: %d\nReview:      %d\nDone:        %d\n─────────────\nTotal:       %d (%d%% done)\n```",
+	taskSummary := fmt.Sprintf("```\nBacklog:      %d\nPendiente:    %d\nEn progreso:  %d\nRevisión:     %d\nHecho:        %d\n─────────────────\nTotal:        %d (%d%% completado)\n```",
 		counts["backlog"], counts["todo"], counts["in_progress"], counts["review"], counts["done"], total, pct)
 
 	fields := []*discordgo.MessageEmbedField{
-		{Name: "Tasks", Value: taskSummary, Inline: false},
+		{Name: "Tareas", Value: taskSummary, Inline: false},
 	}
 
 	if sprint != nil {
@@ -225,7 +221,7 @@ func (b *Bot) cmdStatus(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			riskLines = append(riskLines, fmt.Sprintf("⚠ [%s] %s", r.Impact, r.Title))
 		}
 		fields = append(fields, &discordgo.MessageEmbedField{
-			Name:  fmt.Sprintf("Open Risks (%d)", len(risks)),
+			Name:  fmt.Sprintf("Riesgos abiertos (%d)", len(risks)),
 			Value: strings.Join(riskLines, "\n"),
 		})
 	}
@@ -240,17 +236,17 @@ func (b *Bot) cmdStatus(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 		if len(msLines) > 0 {
 			fields = append(fields, &discordgo.MessageEmbedField{
-				Name:  "Milestones",
+				Name:  "Hitos",
 				Value: strings.Join(msLines, "\n"),
 			})
 		}
 	}
 
 	embed := &discordgo.MessageEmbed{
-		Title:  "📊 " + project.Name + " Dashboard",
+		Title:  "📊 " + project.Name + " — Dashboard",
 		Color:  0x06B6D4,
 		Fields: fields,
-		Footer: &discordgo.MessageEmbedFooter{Text: "PMAI · " + time.Now().Format("Jan 2 15:04")},
+		Footer: &discordgo.MessageEmbedFooter{Text: "PMAI · " + time.Now().Format("2 Jan 15:04")},
 	}
 
 	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
@@ -262,7 +258,7 @@ func (b *Bot) cmdStatus(s *discordgo.Session, i *discordgo.InteractionCreate) {
 func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	status := ""
 	for _, opt := range i.ApplicationCommandData().Options {
-		if opt.Name == "status" {
+		if opt.Name == "estado" {
 			status = opt.StringValue()
 		}
 	}
@@ -270,28 +266,41 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	tasks, _ := b.store.ListTasks(b.projectID, status, "", nil)
 
 	if len(tasks) == 0 {
-		respond(s, i, "No tasks found.")
+		respond(s, i, "No hay tareas.")
 		return
+	}
+
+	statusES := map[string]string{
+		"backlog": "backlog", "todo": "pendiente", "in_progress": "en progreso",
+		"review": "revisión", "done": "hecho",
+	}
+	priorityES := map[string]string{
+		"low": "baja", "medium": "media", "high": "alta", "critical": "crítica",
 	}
 
 	var lines []string
 	for _, t := range tasks {
 		blocked := ""
 		if b.store.IsBlocked(t.ID) {
-			blocked = " 🔴 BLOCKED"
+			blocked = " 🔴 BLOQUEADA"
+		}
+		st := statusES[t.Status]
+		pr := priorityES[t.Priority]
+		assignee := t.Assignee
+		if assignee == "" {
+			assignee = "sin asignar"
 		}
 		lines = append(lines, fmt.Sprintf("`#%d` **%s** [%s · %s · %dpts] @%s%s",
-			t.ID, t.Title, t.Status, t.Priority, t.Estimate, t.Assignee, blocked))
+			t.ID, t.Title, st, pr, t.Estimate, assignee, blocked))
 	}
 
-	// Discord has 4096 char limit for embed description
 	desc := strings.Join(lines, "\n")
 	if len(desc) > 4000 {
 		desc = desc[:4000] + "\n..."
 	}
 
 	embed := &discordgo.MessageEmbed{
-		Title:       "📋 Tasks",
+		Title:       "📋 Tareas",
 		Description: desc,
 		Color:       0x06B6D4,
 	}
@@ -305,7 +314,7 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 func (b *Bot) cmdBoard(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	sprint, _ := b.store.GetActiveSprint(b.projectID)
 	if sprint == nil {
-		respond(s, i, "No active sprint.")
+		respond(s, i, "No hay sprint activo.")
 		return
 	}
 
@@ -316,16 +325,20 @@ func (b *Bot) cmdBoard(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		columns[t.Status] = append(columns[t.Status], label)
 	}
 
+	colNames := map[string]string{
+		"backlog": "BACKLOG", "todo": "PENDIENTE", "in_progress": "EN PROGRESO",
+		"review": "REVISIÓN", "done": "HECHO",
+	}
+
 	var fields []*discordgo.MessageEmbedField
 	for _, col := range []string{"backlog", "todo", "in_progress", "review", "done"} {
 		items := columns[col]
-		val := "_empty_"
+		val := "_vacío_"
 		if len(items) > 0 {
 			val = strings.Join(items, "\n")
 		}
-		name := strings.ReplaceAll(col, "_", " ")
 		fields = append(fields, &discordgo.MessageEmbedField{
-			Name:   fmt.Sprintf("%s (%d)", strings.ToUpper(name), len(items)),
+			Name:   fmt.Sprintf("%s (%d)", colNames[col], len(items)),
 			Value:  val,
 			Inline: true,
 		})
@@ -355,11 +368,11 @@ func (b *Bot) cmdTeam(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	for _, w := range workloads {
 		load := "🟢 OK"
 		if w.LoadScore > 1.5 {
-			load = "🔴 OVERLOADED"
+			load = "🔴 SOBRECARGADO"
 		} else if w.LoadScore > 1.0 {
-			load = "🟡 HIGH"
+			load = "🟡 ALTA"
 		} else if w.OpenTasks == 0 {
-			load = "⚪ IDLE"
+			load = "⚪ LIBRE"
 		}
 
 		avail := "🟢"
@@ -367,13 +380,13 @@ func (b *Bot) cmdTeam(s *discordgo.Session, i *discordgo.InteractionCreate) {
 			avail = "🔴"
 		}
 
-		lines = append(lines, fmt.Sprintf("%s **%s** · %s · %s\n   %d tasks · %d pts · %dh/wk · %s",
+		lines = append(lines, fmt.Sprintf("%s **%s** · %s · %s\n   %d tareas · %d pts · %dh/sem · %s",
 			avail, w.Member.Name, w.Member.Role, w.Member.SkillLevel,
 			w.OpenTasks, w.TotalPoints, w.HoursPerWeek, load))
 	}
 
 	embed := &discordgo.MessageEmbed{
-		Title:       "👥 Team",
+		Title:       "👥 Equipo",
 		Description: strings.Join(lines, "\n\n"),
 		Color:       0x06B6D4,
 	}
@@ -393,31 +406,36 @@ func (b *Bot) cmdTaskCreate(s *discordgo.Session, i *discordgo.InteractionCreate
 
 	for _, opt := range opts {
 		switch opt.Name {
-		case "title":
+		case "titulo":
 			title = opt.StringValue()
-		case "priority":
+		case "prioridad":
 			priority = opt.StringValue()
-		case "assignee":
+		case "asignado":
 			assignee = opt.StringValue()
-		case "estimate":
+		case "puntos":
 			estimate = int(opt.IntValue())
 		}
 	}
 
 	t, err := b.store.CreateTask(b.projectID, title, "", priority, "moderate", estimate, "", assignee, nil)
 	if err != nil {
-		respond(s, i, "Failed: "+err.Error())
+		respond(s, i, "Error: "+err.Error())
 		return
 	}
 
+	assigneeStr := assignee
+	if assigneeStr == "" {
+		assigneeStr = "sin asignar"
+	}
+
 	embed := &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("✅ Created Task #%d", t.ID),
+		Title:       fmt.Sprintf("✅ Tarea #%d creada", t.ID),
 		Description: t.Title,
 		Color:       0x10B981,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Priority", Value: priority, Inline: true},
-			{Name: "Estimate", Value: fmt.Sprintf("%d pts", estimate), Inline: true},
-			{Name: "Assignee", Value: assigneeOrNone(assignee), Inline: true},
+			{Name: "Prioridad", Value: priority, Inline: true},
+			{Name: "Puntos", Value: fmt.Sprintf("%d pts", estimate), Inline: true},
+			{Name: "Asignado", Value: assigneeStr, Inline: true},
 		},
 	}
 
@@ -436,29 +454,32 @@ func (b *Bot) cmdTaskMove(s *discordgo.Session, i *discordgo.InteractionCreate) 
 		switch opt.Name {
 		case "id":
 			taskID = opt.IntValue()
-		case "status":
+		case "estado":
 			status = opt.StringValue()
 		}
 	}
 
 	task, err := b.store.GetTask(taskID)
 	if err != nil {
-		respond(s, i, fmt.Sprintf("Task #%d not found.", taskID))
+		respond(s, i, fmt.Sprintf("Tarea #%d no encontrada.", taskID))
 		return
 	}
 
 	oldStatus := task.Status
 	if err := b.store.UpdateTaskStatus(taskID, status); err != nil {
-		respond(s, i, "Failed: "+err.Error())
+		respond(s, i, "Error: "+err.Error())
 		return
 	}
 
+	statusES := map[string]string{
+		"backlog": "backlog", "todo": "pendiente", "in_progress": "en progreso",
+		"review": "revisión", "done": "hecho",
+	}
+
 	embed := &discordgo.MessageEmbed{
-		Title: fmt.Sprintf("📦 Task #%d Moved", taskID),
+		Title: fmt.Sprintf("📦 Tarea #%d movida", taskID),
 		Description: fmt.Sprintf("**%s**\n%s → %s",
-			task.Title,
-			strings.ReplaceAll(oldStatus, "_", " "),
-			strings.ReplaceAll(status, "_", " ")),
+			task.Title, statusES[oldStatus], statusES[status]),
 		Color: 0xF59E0B,
 	}
 
@@ -468,11 +489,7 @@ func (b *Bot) cmdTaskMove(s *discordgo.Session, i *discordgo.InteractionCreate) 
 	})
 }
 
-func (b *Bot) cmdWorkload(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	b.cmdTeam(s, i)
-}
-
-// ── Notifications ───────────────────────────────────────
+// ── Notificaciones ──────────────────────────────────────
 
 func (b *Bot) SendChannelMessage(msg string) {
 	if b.channelID == "" {
@@ -498,23 +515,21 @@ func (b *Bot) SendDM(userID, msg string) error {
 }
 
 func (b *Bot) NotifyFollowUp(memberName, discordID, taskTitle string, taskID int64, attempt int, message string) {
-	// Send DM if discord ID is available
 	if discordID != "" {
-		b.SendDM(discordID, fmt.Sprintf("**Task #%d: %s**\n\n%s", taskID, taskTitle, message))
+		b.SendDM(discordID, fmt.Sprintf("**Tarea #%d: %s**\n\n%s", taskID, taskTitle, message))
 	}
 
-	// Also post to channel
-	color := 0xF59E0B // yellow
+	color := 0xF59E0B
 	if attempt >= 3 {
-		color = 0xEF4444 // red
+		color = 0xEF4444
 	}
 
-	msgType := "Reminder"
+	msgType := "Recordatorio"
 	if attempt >= 2 {
-		msgType = "Follow-up"
+		msgType = "Seguimiento"
 	}
 	if attempt >= 3 {
-		msgType = "Escalation"
+		msgType = "Escalación"
 	}
 
 	embed := &discordgo.MessageEmbed{
@@ -522,32 +537,31 @@ func (b *Bot) NotifyFollowUp(memberName, discordID, taskTitle string, taskID int
 		Description: message,
 		Color:       color,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Task", Value: fmt.Sprintf("#%d %s", taskID, taskTitle), Inline: true},
-			{Name: "Attempt", Value: fmt.Sprintf("%d/3", attempt), Inline: true},
+			{Name: "Tarea", Value: fmt.Sprintf("#%d %s", taskID, taskTitle), Inline: true},
+			{Name: "Intento", Value: fmt.Sprintf("%d/3", attempt), Inline: true},
 		},
-		Footer: &discordgo.MessageEmbedFooter{Text: "PMAI Coordination"},
+		Footer: &discordgo.MessageEmbedFooter{Text: "PMAI Coordinación"},
 	}
 	b.SendChannelEmbed(embed)
 }
 
 func (b *Bot) NotifyAssignment(memberName, taskTitle string, taskID int64, priority string) {
 	embed := &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("📌 Task Assigned → %s", memberName),
+		Title:       fmt.Sprintf("📌 Tarea asignada → %s", memberName),
 		Description: fmt.Sprintf("**#%d %s**", taskID, taskTitle),
 		Color:       0x06B6D4,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Priority", Value: priority, Inline: true},
+			{Name: "Prioridad", Value: priority, Inline: true},
 		},
 	}
 	b.SendChannelEmbed(embed)
 }
 
 func (b *Bot) NotifyCoordinationReport(report string) {
-	// Split long reports into chunks
 	chunks := splitMessage(report, 1900)
 	for idx, chunk := range chunks {
 		if idx == 0 {
-			b.SendChannelMessage("**🤖 AI Coordination Report**\n" + chunk)
+			b.SendChannelMessage("**🤖 Reporte de Coordinación AI**\n" + chunk)
 		} else {
 			b.SendChannelMessage(chunk)
 		}
@@ -556,12 +570,12 @@ func (b *Bot) NotifyCoordinationReport(report string) {
 
 func (b *Bot) NotifyCheckIn(title string, scheduledAt time.Time, attendees string) {
 	embed := &discordgo.MessageEmbed{
-		Title: "📅 Check-in Scheduled",
+		Title: "📅 Reunión programada",
 		Color: 0x8B5CF6,
 		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Meeting", Value: title, Inline: true},
-			{Name: "When", Value: scheduledAt.Format("Jan 2 at 15:04"), Inline: true},
-			{Name: "Attendees", Value: attendees},
+			{Name: "Reunión", Value: title, Inline: true},
+			{Name: "Cuándo", Value: scheduledAt.Format("2 Jan a las 15:04"), Inline: true},
+			{Name: "Asistentes", Value: attendees},
 		},
 	}
 	b.SendChannelEmbed(embed)
@@ -583,13 +597,6 @@ func trunc(s string, n int) string {
 	return s[:n-3] + "..."
 }
 
-func assigneeOrNone(a string) string {
-	if a == "" {
-		return "_unassigned_"
-	}
-	return a
-}
-
 func daysUntil(dateStr string) int {
 	t, err := time.Parse("2006-01-02", dateStr)
 	if err != nil {
@@ -608,7 +615,6 @@ func splitMessage(s string, maxLen int) []string {
 		if end > len(s) {
 			end = len(s)
 		}
-		// Try to split at newline
 		if end < len(s) {
 			if idx := strings.LastIndex(s[:end], "\n"); idx > 0 {
 				end = idx + 1
@@ -620,40 +626,11 @@ func splitMessage(s string, maxLen int) []string {
 	return chunks
 }
 
-// DiscordIDForMember returns the discord_id for a team member
-func (b *Bot) DiscordIDForMember(memberID int64) string {
-	var discordID string
-	// Query from store - we'll need to add this field
-	member, err := b.store.GetTeamMember(memberID)
-	if err != nil {
-		return ""
-	}
-	_ = member
-	// For now return empty - will be populated when users set discord IDs
-	return discordID
-}
-
-// SetMemberDiscordID is a helper to link a Discord user to a team member
-func SetMemberDiscordID(s *store.Store, projectID int64, memberName, discordID string) error {
-	member, err := s.GetTeamMemberByName(projectID, memberName)
-	if err != nil {
-		return fmt.Errorf("member %q not found", memberName)
-	}
-	_ = member
-	_ = discordID
-	// Will use store method once discord_id column is added
-	return nil
-}
-
-// ── Exported for use by other packages ──────────────────
-
-// GetMemberDiscordID retrieves discord ID from the email field (temporary storage)
 func (b *Bot) GetMemberDiscordID(memberName string) string {
 	m, err := b.store.GetTeamMemberByName(b.projectID, memberName)
 	if err != nil {
 		return ""
 	}
-	// Check if email contains a discord ID (digits only = discord ID)
 	if len(m.Email) > 15 && isNumeric(m.Email) {
 		return m.Email
 	}

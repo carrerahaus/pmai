@@ -53,12 +53,14 @@ type ChatSession struct {
 
 func (c *Client) StartChat(projectContext string) *ChatSession {
 	c.model.SystemInstruction = &genai.Content{
-		Parts: []genai.Part{genai.Text(fmt.Sprintf(`You are PMAI, an AI product manager assistant for a software team. You coordinate async work, track progress, and help the team stay productive.
+		Parts: []genai.Part{genai.Text(fmt.Sprintf(`Eres PMAI, un asistente de product manager con IA para un equipo de software. Coordinas trabajo asíncrono, haces seguimiento del progreso y ayudas al equipo a ser productivo.
 
-You have access to the following project data:
+IMPORTANTE: Siempre responde en español.
+
+Datos del proyecto:
 %s
 
-You can suggest actions using this format (one per line):
+Puedes sugerir acciones con este formato (una por línea):
 [ACTION:create_task title="..." priority="..." assignee="..." complexity="..." estimate=N]
 [ACTION:move_task id=N status="..."]
 [ACTION:assign_task id=N assignee="..."]
@@ -66,9 +68,9 @@ You can suggest actions using this format (one per line):
 [ACTION:add_decision title="..." decision="..." by="..."]
 [ACTION:schedule_checkin attendees="..." agenda="..."]
 
-When suggesting actions, explain why first, then put the action on its own line.
-Be concise, practical, and direct. Focus on unblocking the team and hitting deadlines.
-Never be passive-aggressive or harassing. Adapt to each person's communication style.`, projectContext))},
+Cuando sugieras acciones, explica primero el por qué, luego pon la acción en su propia línea.
+Sé conciso, práctico y directo. Enfócate en desbloquear al equipo y cumplir deadlines.
+Nunca seas pasivo-agresivo ni acosador. Adáptate al estilo de comunicación de cada persona.`, projectContext))},
 	}
 	return &ChatSession{session: c.model.StartChat()}
 }
@@ -93,43 +95,43 @@ func (cs *ChatSession) Send(ctx context.Context, message string) (string, error)
 // ─── Product Management ──────────────────────────────────
 
 func (c *Client) PRD(ctx context.Context, brief, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`You are an experienced product manager. Generate a PRD.
+	return c.Generate(ctx, fmt.Sprintf(`Eres un product manager experimentado. Genera un PRD en español.
 
-Project Context:
+Contexto del proyecto:
 %s
 
 Brief: %s
 
-Sections: 1. Overview 2. Target Users 3. User Stories 4. Functional Requirements 5. Non-Functional Requirements 6. Success Metrics 7. Timeline 8. Risks`, projectContext, brief))
+Secciones: 1. Resumen y Objetivos 2. Usuarios Objetivo 3. Historias de Usuario 4. Requisitos Funcionales 5. Requisitos No Funcionales 6. Métricas de Éxito 7. Cronograma 8. Riesgos`, projectContext, brief))
 }
 
 func (c *Client) Breakdown(ctx context.Context, feature, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Break this feature into tasks with title, description, priority, complexity (simple/moderate/complex/expert), story points estimate, and dependencies.
+	return c.Generate(ctx, fmt.Sprintf(`Desglosa esta feature en tareas con título, descripción, prioridad, complejidad (simple/moderada/compleja/experta), estimación en story points y dependencias. Responde en español.
 
-Project: %s
+Proyecto: %s
 Feature: %s`, projectContext, feature))
 }
 
 func (c *Client) Prioritize(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Analyze this backlog. Consider skill levels, task complexity, dependencies, and team capacity. Provide: 1. Priority order with reasoning 2. Quick wins 3. Items to deprioritize 4. Dependency chains 5. Sprint groupings
+	return c.Generate(ctx, fmt.Sprintf(`Analiza este backlog. Considera niveles de skill, complejidad, dependencias y capacidad del equipo. Responde en español. Proporciona: 1. Orden de prioridad con razonamiento 2. Quick wins 3. Items a despriorizar 4. Cadenas de dependencia 5. Agrupación por sprint
 
 %s`, projectContext))
 }
 
 func (c *Client) Report(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Generate a stakeholder status report: 1. Executive Summary 2. Progress (velocity, points done) 3. Accomplishments 4. Blockers 5. Upcoming 6. Recommendations
+	return c.Generate(ctx, fmt.Sprintf(`Genera un reporte de estado para stakeholders en español: 1. Resumen Ejecutivo 2. Progreso (velocidad, puntos completados) 3. Logros 4. Bloqueadores 5. Próximos pasos 6. Recomendaciones
 
 %s`, projectContext))
 }
 
 func (c *Client) Risk(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Risk assessment: 1. Risk Matrix 2. Technical 3. Resource 4. Timeline 5. Dependencies 6. Mitigations. Rate each Critical/High/Medium/Low.
+	return c.Generate(ctx, fmt.Sprintf(`Evaluación de riesgos en español: 1. Matriz de Riesgo 2. Técnicos 3. Recursos 4. Cronograma 5. Dependencias 6. Mitigaciones. Clasifica cada uno: Crítico/Alto/Medio/Bajo.
 
 %s`, projectContext))
 }
 
 func (c *Client) Standup(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Brief standup: 1. Completed 2. In progress 3. Coming up 4. Blockers. Keep under 2 minutes reading time.
+	return c.Generate(ctx, fmt.Sprintf(`Standup breve en español: 1. Completado 2. En progreso 3. Próximo 4. Bloqueadores. Que se lea en menos de 2 minutos.
 
 %s`, projectContext))
 }
@@ -137,96 +139,96 @@ func (c *Client) Standup(ctx context.Context, projectContext string) (string, er
 // ─── Async Coordination ─────────────────────────────────
 
 func (c *Client) AssignmentMessage(ctx context.Context, memberName, memberRole, taskTitle, taskDesc, taskPriority string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Write a SHORT (2-3 sentences) task assignment message. Be warm, clear, concise. No subject line.
+	return c.Generate(ctx, fmt.Sprintf(`Escribe un mensaje CORTO (2-3 oraciones) de asignación de tarea en español. Sé cálido, claro y conciso. Sin asunto.
 
-To: %s (%s)
-Task: %s — %s
-Priority: %s`, memberName, memberRole, taskTitle, taskDesc, taskPriority))
+Para: %s (%s)
+Tarea: %s — %s
+Prioridad: %s`, memberName, memberRole, taskTitle, taskDesc, taskPriority))
 }
 
 func (c *Client) FollowUp(ctx context.Context, memberName, memberRole, taskTitle, taskPriority string, attempt int, daysSince int, responsePattern string) (string, error) {
 	tone := map[int]string{
-		0: "gentle and friendly — casual check-in, offer help",
-		1: "friendly but direct — ask for status update, offer help",
-		2: "professional and direct — task needs attention, ask for ETA, mention sprint. NOT aggressive",
-		3: "warm but honest — will need to escalate or reassign. Frame as wanting to help, NOT a threat",
+		0: "amable y casual — check-in informal, ofrece ayuda",
+		1: "amable pero directo — pide un update, ofrece ayuda",
+		2: "profesional y directo — la tarea necesita atención, pide ETA, menciona el sprint. NO agresivo",
+		3: "cálido pero honesto — necesitarás escalar o reasignar. Enmárcalo como querer ayudar, NO como amenaza",
 	}[attempt]
 	if tone == "" {
-		tone = "professional"
+		tone = "profesional"
 	}
 
-	return c.Generate(ctx, fmt.Sprintf(`Write a SHORT follow-up (2-3 sentences). NEVER harass. No subject line.
+	return c.Generate(ctx, fmt.Sprintf(`Escribe un seguimiento CORTO (2-3 oraciones) en español. NUNCA acoses. Sin asunto.
 
-To: %s (%s, %s responder)
-Task: %s (priority: %s)
-Days since assigned: %d, Attempt: %d/3
-Tone: %s`, memberName, memberRole, responsePattern, taskTitle, taskPriority, daysSince, attempt, tone))
+Para: %s (%s, responde %s)
+Tarea: %s (prioridad: %s)
+Días desde asignación: %d, Intento: %d/3
+Tono: %s`, memberName, memberRole, responsePattern, taskTitle, taskPriority, daysSince, attempt, tone))
 }
 
 func (c *Client) CoordinationAnalysis(ctx context.Context, projectContext, activitySummary, messageHistory string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`You are a PM coordinating an async remote team. Analyze and provide:
-1. Team Status (on track / needs attention, consider skill levels and schedules)
-2. Blocked tasks (check dependencies)
-3. Workload balance (who's overloaded, who has capacity)
-4. Recommendations (reassign, adjust scope, etc.)
-5. Communication plan
+	return c.Generate(ctx, fmt.Sprintf(`Eres un PM coordinando un equipo remoto asíncrono. Responde en español. Analiza y proporciona:
+1. Estado del equipo (en buen camino / necesita atención, considera skill levels y horarios)
+2. Tareas bloqueadas (revisa dependencias)
+3. Balance de carga (quién está sobrecargado, quién tiene capacidad)
+4. Recomendaciones (reasignar, ajustar alcance, etc.)
+5. Plan de comunicación
 
-PROJECT: %s
-ACTIVITY: %s
-MESSAGES: %s`, projectContext, activitySummary, messageHistory))
+PROYECTO: %s
+ACTIVIDAD: %s
+MENSAJES: %s`, projectContext, activitySummary, messageHistory))
 }
 
 func (c *Client) SprintRetro(ctx context.Context, projectContext, messageHistory string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Sprint retrospective: 1. What went well 2. What didn't 3. Team dynamics (response patterns, skill utilization) 4. Improvements 5. Individual notes (constructive). Be fair, focus on process.
+	return c.Generate(ctx, fmt.Sprintf(`Retrospectiva del sprint en español: 1. Qué salió bien 2. Qué no salió bien 3. Dinámica del equipo (patrones de respuesta, uso de skills) 4. Mejoras 5. Notas individuales (constructivas). Sé justo, enfócate en el proceso.
 
-PROJECT: %s
-MESSAGES: %s`, projectContext, messageHistory))
+PROYECTO: %s
+MENSAJES: %s`, projectContext, messageHistory))
 }
 
 // ─── Smart Assignment ───────────────────────────────────
 
 func (c *Client) SmartAssign(ctx context.Context, taskTitle, taskComplexity, teamContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Recommend the best assignee for this task. Consider: skill level vs complexity, current workload, response pattern, and availability.
+	return c.Generate(ctx, fmt.Sprintf(`Recomienda el mejor asignado para esta tarea en español. Considera: nivel de skill vs complejidad, carga actual, patrón de respuesta y disponibilidad.
 
-Task: %s (complexity: %s)
-Team: %s
+Tarea: %s (complejidad: %s)
+Equipo: %s
 
-Provide: recommended person, reasoning, and alternatives.`, taskTitle, taskComplexity, teamContext))
+Proporciona: persona recomendada, razonamiento y alternativas.`, taskTitle, taskComplexity, teamContext))
 }
 
 func (c *Client) EstimateTask(ctx context.Context, taskTitle, taskDesc, taskComplexity, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Estimate story points (1, 2, 3, 5, 8, 13) for this task. Consider complexity, unknowns, and similar tasks in the project.
+	return c.Generate(ctx, fmt.Sprintf(`Estima story points (1, 2, 3, 5, 8, 13) para esta tarea en español. Considera complejidad, incertidumbre y tareas similares del proyecto.
 
-Task: %s
-Description: %s
-Complexity: %s
-Project context: %s
+Tarea: %s
+Descripción: %s
+Complejidad: %s
+Contexto: %s
 
-Provide: point estimate with brief reasoning.`, taskTitle, taskDesc, taskComplexity, projectContext))
+Proporciona: estimación en puntos con razonamiento breve.`, taskTitle, taskDesc, taskComplexity, projectContext))
 }
 
 func (c *Client) SprintPlan(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Plan the next sprint. Consider: team capacity (hours/week x skill), backlog priorities, dependencies, and velocity.
+	return c.Generate(ctx, fmt.Sprintf(`Planifica el próximo sprint en español. Considera: capacidad del equipo (horas/semana x skill), prioridades del backlog, dependencias y velocidad.
 
 %s
 
-Provide: 1. Recommended tasks for sprint 2. Total points 3. Capacity analysis 4. Risk assessment 5. Sprint goal suggestion`, projectContext))
+Proporciona: 1. Tareas recomendadas para el sprint 2. Total de puntos 3. Análisis de capacidad 4. Evaluación de riesgos 5. Sugerencia de objetivo del sprint`, projectContext))
 }
 
 // ─── Check-in Scheduling ────────────────────────────────
 
 func (c *Client) ShouldScheduleCheckIn(ctx context.Context, projectContext, recentActivity string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Should we schedule a team check-in meeting? Consider: blocked tasks, unresponsive members, sprint deadline proximity, escalation count.
+	return c.Generate(ctx, fmt.Sprintf(`¿Deberíamos agendar una reunión de check-in del equipo? Considera: tareas bloqueadas, miembros sin responder, proximidad del deadline del sprint, cantidad de escalaciones.
 
-PROJECT: %s
-RECENT ACTIVITY: %s
+PROYECTO: %s
+ACTIVIDAD RECIENTE: %s
 
-Answer with either:
-SCHEDULE: [reason] — attendees: [names] — agenda: [items] — duration: [minutes]
-or
-SKIP: [reason why no meeting needed]
+Responde con uno de estos formatos:
+SCHEDULE: [razón] — attendees: [nombres] — agenda: [temas] — duration: [minutos]
+o
+SKIP: [razón por la que no se necesita reunión]
 
-Be concise. Only schedule if genuinely needed — async is preferred when things are on track.`, projectContext, recentActivity))
+Sé conciso. Solo agenda si es genuinamente necesario — lo asíncrono es preferible cuando todo va bien.`, projectContext, recentActivity))
 }
 
 // ─── Action Parsing ─────────────────────────────────────
