@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/carrerahaus/pmai/internal/models"
 	"github.com/carrerahaus/pmai/internal/store"
 )
 
@@ -277,7 +278,30 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		}
 	}
 
-	tasks, _ := b.store.ListTasks(b.projectID, status, "", nil)
+	// In DM: show only the user's tasks
+	isDM := i.GuildID == ""
+	var tasks []models.Task
+	if isDM {
+		userID := i.User.ID
+		memberName := b.memberNameByDiscordID(userID)
+		if memberName != "" {
+			tasks, _ = b.store.TasksByAssignee(b.projectID, memberName)
+			// Apply status filter
+			if status != "" {
+				var filtered []models.Task
+				for _, t := range tasks {
+					if t.Status == status {
+						filtered = append(filtered, t)
+					}
+				}
+				tasks = filtered
+			}
+		} else {
+			tasks, _ = b.store.ListTasks(b.projectID, status, "", nil)
+		}
+	} else {
+		tasks, _ = b.store.ListTasks(b.projectID, status, "", nil)
+	}
 
 	if len(tasks) == 0 {
 		respond(s, i, "No hay tareas.")
@@ -313,8 +337,13 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 		desc = desc[:4000] + "\n..."
 	}
 
+	title := "📋 Tareas"
+	if isDM {
+		title = "📋 Mis Tareas"
+	}
+
 	embed := &discordgo.MessageEmbed{
-		Title:       "📋 Tareas",
+		Title:       title,
 		Description: desc,
 		Color:       0x06B6D4,
 	}
@@ -638,6 +667,16 @@ func splitMessage(s string, maxLen int) []string {
 		s = s[end:]
 	}
 	return chunks
+}
+
+func (b *Bot) memberNameByDiscordID(discordID string) string {
+	members, _ := b.store.ListTeamMembers(b.projectID)
+	for _, m := range members {
+		if m.DiscordID == discordID {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 func (b *Bot) GetMemberDiscordID(memberName string) string {
