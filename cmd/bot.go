@@ -17,15 +17,16 @@ import (
 
 var discordCmd = &cobra.Command{
 	Use:   "bot",
-	Short: "Run the Discord bot with slash commands and notifications",
+	Short: "Run the autonomous AI PM Discord bot",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		token := os.Getenv("DISCORD_BOT_TOKEN")
 		if token == "" {
-			return fmt.Errorf("DISCORD_BOT_TOKEN not set in .env")
+			return fmt.Errorf("DISCORD_BOT_TOKEN not set")
 		}
 
 		channelID := os.Getenv("DISCORD_CHANNEL_ID")
 		guildID := os.Getenv("DISCORD_GUILD_ID")
+		bossID := os.Getenv("DISCORD_BOSS_ID")
 
 		projectID, err := requireActiveProject()
 		if err != nil {
@@ -42,20 +43,20 @@ var discordCmd = &cobra.Command{
 		}
 		defer bot.Stop()
 
-		color.Cyan("PMAI Discord Bot started")
+		color.Cyan("PMAI Autonomous PM Bot started")
 		color.Cyan("Project: %s", cfg.ActiveProject)
-		if channelID != "" {
-			color.Cyan("Channel: %s", channelID)
-		}
+		color.Cyan("Boss Discord ID: %s", bossID)
 		fmt.Println("Press Ctrl+C to stop")
+		fmt.Println()
+		fmt.Println("Schedule:")
+		fmt.Println("  Every 30min: check deadlines, follow-ups")
+		fmt.Println("  Morning:     daily standup to each member")
+		fmt.Println("  Evening:     daily report to boss")
+		fmt.Println("  Monday AM:   weekly performance eval")
 
-		// Start coordination loop alongside the bot
-		interval, _ := cmd.Flags().GetDuration("interval")
-		if interval > 0 {
-			go runDiscordCoordination(bot, projectID, interval)
-		}
+		// Run first cycle immediately
+		go pmLoop(bot, projectID, bossID)
 
-		// Wait for interrupt
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, os.Interrupt)
 		<-stop
@@ -65,40 +66,130 @@ var discordCmd = &cobra.Command{
 	},
 }
 
-func runDiscordCoordination(bot *discordbot.Bot, projectID int64, interval time.Duration) {
-	// Run immediately
-	runDiscordCycle(bot, projectID)
+// ── PM Loop ─────────────────────────────────────────────
 
-	ticker := time.NewTicker(interval)
+var lastStandupDate string
+var lastReportDate string
+var lastWeeklyDate string
+
+func pmLoop(bot *discordbot.Bot, projectID int64, bossID string) {
+	// Run immediately
+	pmCycle(bot, projectID, bossID)
+
+	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 
 	for range ticker.C {
-		runDiscordCycle(bot, projectID)
+		pmCycle(bot, projectID, bossID)
 	}
 }
 
-func runDiscordCycle(bot *discordbot.Bot, projectID int64) {
+func pmCycle(bot *discordbot.Bot, projectID int64, bossID string) {
 	now := time.Now()
+	today := now.Format("2006-01-02")
+	hour := now.Hour()
 
 	p, err := db.GetProject(projectID)
 	if err != nil {
 		return
 	}
 
-	// Sync GitHub
+	// 1. GitHub sync
 	if p.Repo != "" {
 		syncRepo(projectID, p.Repo)
 	}
 
-	// Follow-ups with Discord notifications
-	members, err := db.ListTeamMembers(projectID)
-	if err != nil {
-		return
+	// 2. Morning standup (8-10 AM, once per day)
+	if hour >= 8 && hour <= 10 && lastStandupDate != today {
+		sendStandups(bot, projectID)
+		lastStandupDate = today
 	}
+
+	// 3. Deadline checks (every cycle)
+	checkDeadlines(bot, projectID, bossID)
+
+	// 4. Follow-ups for unresponsive members
+	runFollowUpsWithDiscord(bot, projectID, bossID, now)
+
+	// 5. Evening boss report (20-22, once per day)
+	if hour >= 20 && hour <= 22 && lastReportDate != today {
+		sendBossReport(bot, projectID, bossID)
+		lastReportDate = today
+	}
+
+	// 6. Weekly eval (Monday 9 AM)
+	weekday := now.Weekday()
+	week := now.Format("2006-W02")
+	if weekday == time.Monday && hour >= 9 && hour <= 11 && lastWeeklyDate != week {
+		sendWeeklyEval(bot, projectID, bossID)
+		lastWeeklyDate = week
+	}
+}
+
+// ── Standup ─────────────────────────────────────────────
+
+func sendStandups(bot *discordbot.Bot, projectID int64) {
+	members, _ := db.ListTeamMembers(projectID)
+
+	for _, m := range members {
+		if m.DiscordID == "" || !db.IsAvailable(m.ID, time.Now()) {
+			continue
+		}
+
+		tasks, _ := db.TasksByAssignee(projectID, m.Name)
+		var taskLines []string
+		for _, t := range tasks {
+			due := ""
+			if t.DueDate != "" {
+				days := daysUntilDate(t.DueDate)
+				if days <= 0 {
+					due = " 🚨 VENCIDA"
+				} else if days <= 2 {
+					due = fmt.Sprintf(" ⚠️ %dd", days)
+				}
+			}
+			taskLines = append(taskLines, fmt.Sprintf("• `#%d` %s [%s]%s", t.ID, t.Title, t.Status, due))
+		}
+
+		bot.SendDailyStandup(m.Name, m.DiscordID, taskLines)
+	}
+}
+
+// ── Deadline Checks ─────────────────────────────────────
+
+func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
+	// Overdue tasks
+	overdue, _ := db.OverdueTasks(projectID)
+	for _, t := range overdue {
+		days := daysUntilDate(t.DueDate)
+		discordID := bot.GetMemberDiscordID(t.Assignee)
+		bot.SendDeadlineReminder(t.Assignee, discordID, t.Title, t.ID, t.DueDate, days)
+
+		// Escalate to boss if overdue > 2 days
+		if days <= -2 && bossID != "" {
+			bot.EscalateToBoss(bossID, t.Assignee, t.Title, t.ID,
+				fmt.Sprintf("Tarea vencida hace %d días sin completar", -days))
+		}
+	}
+
+	// Due soon (2 days)
+	dueSoon, _ := db.TasksDueSoon(projectID, 2)
+	for _, t := range dueSoon {
+		days := daysUntilDate(t.DueDate)
+		discordID := bot.GetMemberDiscordID(t.Assignee)
+		bot.SendDeadlineReminder(t.Assignee, discordID, t.Title, t.ID, t.DueDate, days)
+	}
+}
+
+// ── Follow-ups with Discord ─────────────────────────────
+
+func runFollowUpsWithDiscord(bot *discordbot.Bot, projectID int64, bossID string, now time.Time) {
+	members, _ := db.ListTeamMembers(projectID)
 
 	apiKey := os.Getenv("GEMINI_API_KEY")
 	var aiClient *ai.Client
 	if apiKey != "" {
+		var err error
 		aiClient, err = ai.NewClient(context.Background(), apiKey)
 		if err == nil {
 			defer aiClient.Close()
@@ -135,48 +226,87 @@ func runDiscordCycle(bot *discordbot.Bot, projectID int64) {
 				msg := generateFollowUp(aiClient, member, task, attempt, daysSince, msgType)
 				db.SaveMessageAt(projectID, task.ID, member.ID, member.Name, msg, msgType, attempt, now)
 
-				// Send via Discord
 				discordID := bot.GetMemberDiscordID(member.Name)
 				bot.NotifyFollowUp(member.Name, discordID, task.Title, task.ID, attempt, msg)
 			}
-		}
-	}
 
-	// AI coordination analysis → Discord
-	if aiClient != nil {
-		projectCtx, _ := db.ProjectSummary(projectID)
-		msgs, _ := db.MessagesForProject(projectID)
-		var msgHistory string
-		for _, m := range msgs {
-			msgHistory += fmt.Sprintf("[%s] %s->%s (#%d): %s\n",
-				m.MsgType, m.SentAt.Format("Jan 2"), m.MemberName, m.TaskID, truncate(m.Content, 60))
-		}
-
-		var activityLines []string
-		for _, member := range members {
-			tasks, _ := db.TasksByAssignee(projectID, member.Name)
-			if len(tasks) == 0 {
-				activityLines = append(activityLines, member.Name+": idle")
-			} else {
-				for _, t := range tasks {
-					activityLines = append(activityLines, fmt.Sprintf("%s: %s on #%d", member.Name, t.Status, t.ID))
-				}
+			if action == "maxed" && bossID != "" {
+				bot.EscalateToBoss(bossID, member.Name, task.Title, task.ID,
+					fmt.Sprintf("%s no ha respondido después de 3 intentos de seguimiento", member.Name))
 			}
-		}
-
-		analysis, err := aiClient.CoordinationAnalysis(
-			context.Background(), projectCtx,
-			strings.Join(activityLines, "\n"), msgHistory)
-		if err == nil {
-			bot.NotifyCoordinationReport(analysis)
 		}
 	}
 }
 
-// Import models for the shouldFollowUp function reference
+// ── Boss Report ─────────────────────────────────────────
+
+func sendBossReport(bot *discordbot.Bot, projectID int64, bossID string) {
+	workloads, _ := db.TeamWorkload(projectID)
+
+	overdueRaw, _ := db.OverdueTasks(projectID)
+	var overdue []discordbot.TaskInfoExported
+	for _, t := range overdueRaw {
+		overdue = append(overdue, discordbot.TaskInfoExported{ID: t.ID, Title: t.Title, Assignee: t.Assignee, DueDate: t.DueDate})
+	}
+
+	soonRaw, _ := db.TasksDueSoon(projectID, 3)
+	var dueSoon []discordbot.TaskInfoExported
+	for _, t := range soonRaw {
+		dueSoon = append(dueSoon, discordbot.TaskInfoExported{ID: t.ID, Title: t.Title, Assignee: t.Assignee, DueDate: t.DueDate})
+	}
+
+	performances, _ := db.TeamPerformance(projectID)
+
+	p, _ := db.GetProject(projectID)
+	bot.SendBossReport(bossID, p.Name, workloads, overdue, dueSoon, performances)
+}
+
+// ── Weekly Eval ─────────────────────────────────────────
+
+func sendWeeklyEval(bot *discordbot.Bot, projectID int64, bossID string) {
+	performances, _ := db.TeamPerformance(projectID)
+	bot.SendWeeklyEval(bossID, performances)
+
+	// Also post to channel
+	var lines []string
+	for _, p := range performances {
+		grade := "A"
+		if p.Score < 50 {
+			grade = "D"
+		} else if p.Score < 65 {
+			grade = "C"
+		} else if p.Score < 80 {
+			grade = "B"
+		}
+		lines = append(lines, fmt.Sprintf("%s **%s** — %s (%.0f pts)", gradeEmoji(grade), p.Member.Name, grade, p.Score))
+	}
+	bot.SendChannelMessage("**📋 Evaluación semanal**\n" + strings.Join(lines, "\n"))
+}
+
+func gradeEmoji(g string) string {
+	switch g {
+	case "A":
+		return "🟢"
+	case "B":
+		return "🟡"
+	case "C":
+		return "🟠"
+	default:
+		return "🔴"
+	}
+}
+
+func daysUntilDate(dateStr string) int {
+	t, err := time.Parse("2006-01-02", dateStr)
+	if err != nil {
+		return 999
+	}
+	return int(time.Until(t).Hours() / 24)
+}
+
 var _ models.TeamMember
 
 func init() {
-	discordCmd.Flags().DurationP("interval", "i", 4*time.Hour, "Coordination interval (0 to disable)")
+	discordCmd.Flags().DurationP("interval", "i", 0, "Deprecated — bot runs on smart schedule")
 	rootCmd.AddCommand(discordCmd)
 }

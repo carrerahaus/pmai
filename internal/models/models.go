@@ -24,6 +24,7 @@ type Task struct {
 	Labels      string
 	Assignee    string
 	SprintID    *int64
+	DueDate     string
 	AssignedAt  *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time

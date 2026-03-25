@@ -224,6 +224,105 @@ func (s *Store) TotalTimeForTask(taskID int64) int {
 	return 0
 }
 
+// ─── Performance Metrics ────────────────────────────────
+
+type MemberPerformance struct {
+	Member         models.TeamMember
+	TasksDone      int
+	TasksOnTime    int
+	TasksLate      int
+	TasksOpen      int
+	FollowupsTotal int
+	AvgDaysToClose float64
+	Score          float64 // 0-100
+}
+
+func (s *Store) MemberPerformance(projectID int64, memberName string) (*MemberPerformance, error) {
+	member, err := s.GetTeamMemberByName(projectID, memberName)
+	if err != nil {
+		return nil, err
+	}
+
+	perf := &MemberPerformance{Member: *member}
+
+	// Tasks done
+	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done'",
+		projectID, memberName).Scan(&perf.TasksDone)
+
+	// Tasks open
+	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status != 'done'",
+		projectID, memberName).Scan(&perf.TasksOpen)
+
+	// Tasks on time vs late (based on due_date)
+	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND due_date != '' AND updated_at <= due_date",
+		projectID, memberName).Scan(&perf.TasksOnTime)
+	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND due_date != '' AND updated_at > due_date",
+		projectID, memberName).Scan(&perf.TasksLate)
+
+	// Follow-ups received
+	s.db.QueryRow("SELECT COUNT(*) FROM messages WHERE project_id = ? AND member_id = ? AND msg_type IN ('reminder','followup','escalation')",
+		projectID, member.ID).Scan(&perf.FollowupsTotal)
+
+	// Avg days to close
+	s.db.QueryRow("SELECT COALESCE(AVG(julianday(updated_at) - julianday(assigned_at)), 0) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND assigned_at IS NOT NULL",
+		projectID, memberName).Scan(&perf.AvgDaysToClose)
+
+	// Score: 100 base, -10 per late, -5 per followup, +5 per on-time
+	perf.Score = 100.0
+	perf.Score += float64(perf.TasksOnTime) * 5
+	perf.Score -= float64(perf.TasksLate) * 10
+	perf.Score -= float64(perf.FollowupsTotal) * 3
+	if perf.Score < 0 {
+		perf.Score = 0
+	}
+	if perf.Score > 100 {
+		perf.Score = 100
+	}
+
+	return perf, nil
+}
+
+func (s *Store) TeamPerformance(projectID int64) ([]MemberPerformance, error) {
+	members, err := s.ListTeamMembers(projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []MemberPerformance
+	for _, m := range members {
+		perf, err := s.MemberPerformance(projectID, m.Name)
+		if err != nil {
+			continue
+		}
+		out = append(out, *perf)
+	}
+	return out, nil
+}
+
+// OverdueTasks returns tasks past their due date that aren't done
+func (s *Store) OverdueTasks(projectID int64) ([]models.Task, error) {
+	today := time.Now().Format("2006-01-02")
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND due_date != '' AND due_date < ? AND status != 'done' ORDER BY due_date",
+		projectID, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
+// TasksDueSoon returns tasks due within N days that aren't done
+func (s *Store) TasksDueSoon(projectID int64, withinDays int) ([]models.Task, error) {
+	today := time.Now().Format("2006-01-02")
+	future := time.Now().AddDate(0, 0, withinDays).Format("2006-01-02")
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND due_date != '' AND due_date >= ? AND due_date <= ? AND status != 'done' ORDER BY due_date",
+		projectID, today, future)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTasks(rows)
+}
+
 // ─── Workload ───────────────────────────────────────────
 
 type MemberWorkload struct {

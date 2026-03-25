@@ -79,6 +79,7 @@ func (s *Store) migrate() error {
 			labels TEXT DEFAULT '',
 			assignee TEXT DEFAULT '',
 			sprint_id INTEGER,
+			due_date TEXT DEFAULT '',
 			assigned_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -277,12 +278,12 @@ func (s *Store) LinkRepo(id int64, repo string) error {
 
 // ─── Tasks ───────────────────────────────────────────────
 
-const taskCols = "id, project_id, title, description, status, priority, complexity, estimate, labels, assignee, sprint_id, assigned_at, created_at, updated_at"
+const taskCols = "id, project_id, title, description, status, priority, complexity, estimate, labels, assignee, sprint_id, due_date, assigned_at, created_at, updated_at"
 
 func scanTask(row interface{ Scan(...any) error }) (*models.Task, error) {
 	var t models.Task
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority,
-		&t.Complexity, &t.Estimate, &t.Labels, &t.Assignee, &t.SprintID, &t.AssignedAt,
+		&t.Complexity, &t.Estimate, &t.Labels, &t.Assignee, &t.SprintID, &t.DueDate, &t.AssignedAt,
 		&t.CreatedAt, &t.UpdatedAt)
 	return &t, err
 }
@@ -299,7 +300,7 @@ func scanTasks(rows *sql.Rows) ([]models.Task, error) {
 	return out, nil
 }
 
-func (s *Store) CreateTask(projectID int64, title, description, priority, complexity string, estimate int, labels, assignee string, sprintID *int64) (*models.Task, error) {
+func (s *Store) CreateTask(projectID int64, title, description, priority, complexity string, estimate int, labels, assignee string, sprintID *int64, dueDate ...string) (*models.Task, error) {
 	if complexity == "" {
 		complexity = "moderate"
 	}
@@ -308,9 +309,13 @@ func (s *Store) CreateTask(projectID int64, title, description, priority, comple
 		now := time.Now()
 		assignedAt = &now
 	}
+	due := ""
+	if len(dueDate) > 0 {
+		due = dueDate[0]
+	}
 	res, err := s.db.Exec(
-		"INSERT INTO tasks (project_id, title, description, priority, complexity, estimate, labels, assignee, sprint_id, assigned_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-		projectID, title, description, priority, complexity, estimate, labels, assignee, sprintID, assignedAt)
+		"INSERT INTO tasks (project_id, title, description, priority, complexity, estimate, labels, assignee, sprint_id, due_date, assigned_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+		projectID, title, description, priority, complexity, estimate, labels, assignee, sprintID, due, assignedAt)
 	if err != nil {
 		return nil, err
 	}

@@ -44,7 +44,9 @@ var taskCreateCmd = &cobra.Command{
 			sprintID = &id
 		}
 
-		t, err := db.CreateTask(projectID, args[0], desc, priority, complexity, estimate, labels, assignee, sprintID)
+		due, _ := cmd.Flags().GetString("due")
+
+		t, err := db.CreateTask(projectID, args[0], desc, priority, complexity, estimate, labels, assignee, sprintID, due)
 		if err != nil {
 			return fmt.Errorf("failed to create task: %w", err)
 		}
@@ -300,6 +302,7 @@ func init() {
 	taskCreateCmd.Flags().StringP("labels", "l", "", "Labels")
 	taskCreateCmd.Flags().StringP("assignee", "a", "", "Assignee")
 	taskCreateCmd.Flags().StringP("sprint", "s", "", "Sprint ID")
+	taskCreateCmd.Flags().String("due", "", "Due date (YYYY-MM-DD)")
 
 	taskListCmd.Flags().String("status", "", "Filter by status")
 	taskListCmd.Flags().String("priority", "", "Filter by priority")
