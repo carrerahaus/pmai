@@ -16,10 +16,11 @@ type Bot struct {
 	projectID int64
 	channelID string
 	guildID   string
+	bossID    string
 	ready     chan struct{}
 }
 
-func NewBot(token string, s *store.Store, projectID int64, channelID, guildID string) (*Bot, error) {
+func NewBot(token string, s *store.Store, projectID int64, channelID, guildID, bossID string) (*Bot, error) {
 	dg, err := discordgo.New("Bot " + token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create discord session: %w", err)
@@ -31,10 +32,12 @@ func NewBot(token string, s *store.Store, projectID int64, channelID, guildID st
 		projectID: projectID,
 		channelID: channelID,
 		guildID:   guildID,
+		bossID:    bossID,
 		ready:     make(chan struct{}),
 	}
 
 	dg.AddHandler(bot.interactionHandler)
+	dg.AddHandler(bot.messageHandler)
 	dg.AddHandler(func(s *discordgo.Session, r *discordgo.Ready) {
 		log.Printf("Discord bot logged in as %s#%s", r.User.Username, r.User.Discriminator)
 		bot.registerCommands()
@@ -135,6 +138,14 @@ func (b *Bot) registerCommands() {
 			Name:        "carga",
 			Description: "Ver la carga de trabajo del equipo",
 		},
+		{
+			Name:        "organizar",
+			Description: "Entrar en modo organizar — planifica con la IA por DM (solo PM)",
+		},
+		{
+			Name:        "salir",
+			Description: "Salir del modo organizar",
+		},
 	}
 
 	appID := b.session.State.User.ID
@@ -172,6 +183,10 @@ func (b *Bot) interactionHandler(s *discordgo.Session, i *discordgo.InteractionC
 		b.cmdTaskCreate(s, i)
 	case "mover-tarea":
 		b.cmdTaskMove(s, i)
+	case "organizar":
+		b.StartOrganizeMode(s, i, b.bossID)
+	case "salir":
+		b.StopOrganizeMode(s, i)
 	}
 }
 

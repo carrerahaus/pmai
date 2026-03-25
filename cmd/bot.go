@@ -33,7 +33,7 @@ var discordCmd = &cobra.Command{
 			return err
 		}
 
-		bot, err := discordbot.NewBot(token, db, projectID, channelID, guildID)
+		bot, err := discordbot.NewBot(token, db, projectID, channelID, guildID, bossID)
 		if err != nil {
 			return err
 		}
