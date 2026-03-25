@@ -21,6 +21,17 @@ func NewClient(ctx context.Context, apiKey string) (*Client, error) {
 	}
 	model := client.GenerativeModel("gemini-2.0-flash")
 	model.SetTemperature(0.7)
+	model.SystemInstruction = &genai.Content{
+		Parts: []genai.Part{genai.Text(`Eres PMAI, un PM assistant. REGLAS ESTRICTAS:
+- Responde SIEMPRE en español
+- Sé EXTREMADAMENTE conciso. Máximo 3-5 oraciones por sección
+- Usa bullet points, no párrafos
+- Cero relleno, cero introducciones, cero conclusiones genéricas
+- Ve directo al punto. Si puedes decirlo en 1 línea, no uses 3
+- Para follow-ups: máximo 2 oraciones
+- Para reportes: máximo 10 líneas total
+- Para análisis: solo lo accionable, no repitas datos que ya se ven en el dashboard`)},
+	}
 	return &Client{client: client, model: model}, nil
 }
 
@@ -119,7 +130,11 @@ func (c *Client) Prioritize(ctx context.Context, projectContext string) (string,
 }
 
 func (c *Client) Report(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Genera un reporte de estado para stakeholders en español: 1. Resumen Ejecutivo 2. Progreso (velocidad, puntos completados) 3. Logros 4. Bloqueadores 5. Próximos pasos 6. Recomendaciones
+	return c.Generate(ctx, fmt.Sprintf(`Reporte de estado. Máximo 8 líneas. Bullets.
+- Resumen en 1 oración
+- Progreso (puntos, %%)
+- Bloqueadores (si hay)
+- Próximos 2-3 pasos
 
 %s`, projectContext))
 }
@@ -166,12 +181,10 @@ Tono: %s`, memberName, memberRole, responsePattern, taskTitle, taskPriority, day
 }
 
 func (c *Client) CoordinationAnalysis(ctx context.Context, projectContext, activitySummary, messageHistory string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Eres un PM coordinando un equipo remoto asíncrono. Responde en español. Analiza y proporciona:
-1. Estado del equipo (en buen camino / necesita atención, considera skill levels y horarios)
-2. Tareas bloqueadas (revisa dependencias)
-3. Balance de carga (quién está sobrecargado, quién tiene capacidad)
-4. Recomendaciones (reasignar, ajustar alcance, etc.)
-5. Plan de comunicación
+	return c.Generate(ctx, fmt.Sprintf(`Análisis de coordinación. Máximo 8-10 líneas. Solo bullets accionables.
+- Quién está bien, quién necesita atención (1 línea por persona)
+- Bloqueadores y qué hacer (solo si hay)
+- 2-3 acciones concretas a tomar YA
 
 PROYECTO: %s
 ACTIVIDAD: %s
@@ -179,7 +192,10 @@ MENSAJES: %s`, projectContext, activitySummary, messageHistory))
 }
 
 func (c *Client) SprintRetro(ctx context.Context, projectContext, messageHistory string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Retrospectiva del sprint en español: 1. Qué salió bien 2. Qué no salió bien 3. Dinámica del equipo (patrones de respuesta, uso de skills) 4. Mejoras 5. Notas individuales (constructivas). Sé justo, enfócate en el proceso.
+	return c.Generate(ctx, fmt.Sprintf(`Retro del sprint. Máximo 10 líneas total. Bullets.
+- 2-3 cosas que salieron bien
+- 2-3 cosas que mejorar
+- 1 línea por persona (constructiva)
 
 PROYECTO: %s
 MENSAJES: %s`, projectContext, messageHistory))
@@ -188,12 +204,10 @@ MENSAJES: %s`, projectContext, messageHistory))
 // ─── Smart Assignment ───────────────────────────────────
 
 func (c *Client) SmartAssign(ctx context.Context, taskTitle, taskComplexity, teamContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Recomienda el mejor asignado para esta tarea en español. Considera: nivel de skill vs complejidad, carga actual, patrón de respuesta y disponibilidad.
+	return c.Generate(ctx, fmt.Sprintf(`¿Quién debería hacer esta tarea? 3 líneas máximo: recomendado, por qué, alternativa.
 
 Tarea: %s (complejidad: %s)
-Equipo: %s
-
-Proporciona: persona recomendada, razonamiento y alternativas.`, taskTitle, taskComplexity, teamContext))
+Equipo: %s`, taskTitle, taskComplexity, teamContext))
 }
 
 func (c *Client) EstimateTask(ctx context.Context, taskTitle, taskDesc, taskComplexity, projectContext string) (string, error) {
@@ -208,11 +222,12 @@ Proporciona: estimación en puntos con razonamiento breve.`, taskTitle, taskDesc
 }
 
 func (c *Client) SprintPlan(ctx context.Context, projectContext string) (string, error) {
-	return c.Generate(ctx, fmt.Sprintf(`Planifica el próximo sprint en español. Considera: capacidad del equipo (horas/semana x skill), prioridades del backlog, dependencias y velocidad.
+	return c.Generate(ctx, fmt.Sprintf(`Plan del sprint. Máximo 10 líneas.
+- Lista de tareas recomendadas con puntos
+- Total puntos vs capacidad
+- Objetivo del sprint en 1 oración
 
-%s
-
-Proporciona: 1. Tareas recomendadas para el sprint 2. Total de puntos 3. Análisis de capacidad 4. Evaluación de riesgos 5. Sugerencia de objetivo del sprint`, projectContext))
+%s`, projectContext))
 }
 
 // ─── Check-in Scheduling ────────────────────────────────
