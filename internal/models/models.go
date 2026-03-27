@@ -25,6 +25,7 @@ type Task struct {
 	Assignee    string
 	SprintID    *int64
 	DueDate     string
+	CompletionCriteria string
 	AssignedAt  *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time

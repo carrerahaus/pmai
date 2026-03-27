@@ -2,6 +2,8 @@ package discord
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"fmt"
 	"log"
 	"os"
@@ -77,8 +79,8 @@ func (b *Bot) StartOrganizeMode(s *discordgo.Session, i *discordgo.InteractionCr
 	}
 	sessionMu.Unlock()
 
-	respond(s, i, "🟢 **Modo organizar activado.** Escríbeme por DM lo que necesitas y yo creo las tareas. Usa `/salir` para terminar.")
-	s.ChannelMessageSend(dm.ID, "**Modo organizar activo** 🟢\n\nDime qué necesitas hacer y yo propongo tareas, asigno personas y estimo puntos.\n\nEjemplo: _\"necesitamos implementar login OAuth y un dashboard de métricas para el 10 de abril\"_")
+	respond(s, i, "Modo PM activado. Escríbeme por DM. /salir para terminar.")
+	s.ChannelMessageSend(dm.ID, "**Modo PM activo**\nSoy tu PM. Contame los problemas y los distribuimos juntos.\nPreguntame sobre el equipo, carga, skills. Cuando acordemos, creo las tareas.")
 }
 
 // StopOrganizeMode ends the planning session
@@ -97,9 +99,9 @@ func (b *Bot) StopOrganizeMode(s *discordgo.Session, i *discordgo.InteractionCre
 	sessionMu.Unlock()
 
 	if ok {
-		respond(s, i, "🔴 **Modo organizar desactivado.**")
+		respond(s, i, "Modo PM desactivado.")
 	} else {
-		respond(s, i, "No estás en modo organizar.")
+		respond(s, i, "No estás en modo PM.")
 	}
 }
 
@@ -138,8 +140,17 @@ func (b *Bot) messageHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 	// Show typing
 	s.ChannelTyping(m.ChannelID)
 
-	// Send to AI
-	resp, err := session.chat.Send(context.Background(), m.Content)
+	// Extract images from attachments
+	images := extractImages(m)
+
+	// Send to AI (with images if any)
+	var resp string
+	var err error
+	if len(images) > 0 {
+		resp, err = session.chat.SendMultimodal(context.Background(), m.Content, images)
+	} else {
+		resp, err = session.chat.Send(context.Background(), m.Content)
+	}
 	if err != nil {
 		s.ChannelMessageSend(m.ChannelID, "Error AI: "+err.Error())
 		return
@@ -312,11 +323,11 @@ PERSONALIDAD:
 - Conciso y estricto cuando hay trabajo pendiente
 - Amigable pero no servil — nunca "¿puedo ayudarte?" ni "¿algo más?"
 - Un mensaje, una respuesta. No dividas en múltiples líneas si no es necesario
-- Máximo 1 emoji por respuesta, solo si es natural
+- NUNCA uses emojis. Cero emojis en tus respuestas
 - Si alguien saluda, responde el saludo y ve al grano (sus tareas o el estado)
 - Si no hay tareas, dilo casual: "estás al día" o "nada pendiente"
 - Si hay tareas atrasadas, sé directo: "tienes X pendiente, qué pasó?"
-- NUNCA repitas emojis. NUNCA uses más de 1 emoji
+
 - Responde en español
 
 Usuario: %s
@@ -334,7 +345,27 @@ Mensaje: %s`,
 	}
 	defer client.Close()
 
-	resp, err := client.Generate(context.Background(), prompt)
+	// Extract images
+	images := extractImages(m)
+
+	// Check if image matches a task's completion criteria
+	if len(images) > 0 {
+		if handled := b.checkTaskCompletion(s, m, images); handled {
+			return
+		}
+	}
+
+	var resp string
+	if len(images) > 0 {
+		var parts []string
+		parts = append(parts, prompt)
+		// Use chat for multimodal
+		projectCtx2, _ := b.store.ProjectSummary(b.projectID)
+		chat := client.StartChat(projectCtx2)
+		resp, err = chat.SendMultimodal(context.Background(), prompt, images)
+	} else {
+		resp, err = client.Generate(context.Background(), prompt)
+	}
 	if err != nil {
 		s.ChannelMessageSend(m.ChannelID, "Error AI: "+err.Error())
 		return
@@ -345,6 +376,156 @@ Mensaje: %s`,
 	if resp != "" {
 		s.ChannelMessageSend(m.ChannelID, resp)
 	}
+}
+
+// checkTaskCompletion checks if an image completes a task with criteria
+func (b *Bot) checkTaskCompletion(s *discordgo.Session, m *discordgo.MessageCreate, images []ai.ImageData) bool {
+	tasksWithCriteria, _ := b.store.TasksWithCriteria(b.projectID, m.Author.ID)
+	if len(tasksWithCriteria) == 0 {
+		return false
+	}
+
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		return false
+	}
+
+	client, err := ai.NewClient(context.Background(), apiKey)
+	if err != nil {
+		return false
+	}
+	defer client.Close()
+
+	for _, task := range tasksWithCriteria {
+		prompt := fmt.Sprintf(`Analiza esta imagen. La tarea es: "%s"
+Criterio de completacion: "%s"
+
+Responde SOLO con un JSON (sin markdown):
+{"completed": true/false, "details": "info extraida de la imagen (nombre, puntaje, etc)"}
+
+Si la imagen muestra evidencia de que el criterio se cumple, completed=true.`, task.Title, task.CompletionCriteria)
+
+		projectCtx, _ := b.store.ProjectSummary(b.projectID)
+		chat := client.StartChat(projectCtx)
+		resp, err := chat.SendMultimodal(context.Background(), prompt, images)
+		if err != nil {
+			continue
+		}
+
+		// Parse response - look for "completed": true
+		if strings.Contains(resp, `"completed": true`) || strings.Contains(resp, `"completed":true`) {
+			// Mark task as done
+			b.store.UpdateTaskStatus(task.ID, "done")
+			memberName := b.store.DisplayName(b.projectID, m.Author.ID)
+
+
+			// Extract score from AI response
+			score := ""
+			if idx := strings.Index(resp, "\"details\""); idx >= 0 {
+				detailBlock := resp[idx:]
+				if start := strings.Index(detailBlock, ": \""); start >= 0 {
+					end := strings.Index(detailBlock[start+3:], "\"")
+					if end >= 0 {
+						score = detailBlock[start+3 : start+3+end]
+					}
+				}
+			}
+
+			completionMsg := fmt.Sprintf("Tarea #%d completada.", task.ID)
+			if score != "" {
+				completionMsg = fmt.Sprintf("Tarea #%d completada. %s", task.ID, score)
+			}
+			s.ChannelMessageSend(m.ChannelID, completionMsg)
+
+			// Post ranking to channel
+			if b.channelID != "" {
+				b.postCompletionRanking(task.Title, memberName, score)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+
+// postCompletionRanking posts a ranking update to the channel
+func (b *Bot) postCompletionRanking(taskTitle, completedBy, score string) {
+	// Find all tasks with the same title (same quiz for different people)
+	allTasks, _ := b.store.AllTasksForProject(b.projectID)
+
+	var completed []string
+	var pending []string
+	for _, t := range allTasks {
+		if t.Title != taskTitle {
+			continue
+		}
+		name := b.store.DisplayName(b.projectID, t.Assignee)
+		if name == t.Assignee && t.Assignee != "" {
+			// Could not resolve, try comma-separated
+			parts := strings.Split(t.Assignee, ", ")
+			for _, p := range parts {
+				n := b.store.DisplayName(b.projectID, strings.TrimSpace(p))
+				if t.Status == "done" {
+					completed = append(completed, n)
+				} else {
+					pending = append(pending, n)
+				}
+			}
+			continue
+		}
+		if t.Status == "done" {
+			completed = append(completed, name)
+		} else {
+			pending = append(pending, name)
+		}
+	}
+
+	// Build message
+	msg := fmt.Sprintf("**%s completo el quiz**", completedBy)
+	if score != "" {
+		msg += fmt.Sprintf(" (%s)", score)
+	}
+	msg += "\n\n"
+
+	if len(completed) > 0 {
+		msg += "Completaron:\n"
+		for i, name := range completed {
+			msg += fmt.Sprintf("  %d. %s\n", i+1, name)
+		}
+	}
+
+	if len(pending) > 0 {
+		msg += "\nFaltan: " + strings.Join(pending, ", ")
+	} else {
+		msg += "\nTodos completaron."
+	}
+
+	b.SendChannelMessage(msg)
+}
+
+// extractImages downloads image attachments from a Discord message
+func extractImages(m *discordgo.MessageCreate) []ai.ImageData {
+	var images []ai.ImageData
+	for _, a := range m.Attachments {
+		if a.Width == 0 { // not an image
+			continue
+		}
+		resp, err := http.Get(a.URL)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			continue
+		}
+		mime := a.ContentType
+		if mime == "" {
+			mime = "image/png"
+		}
+		images = append(images, ai.ImageData{MimeType: mime, Data: data})
+	}
+	return images
 }
 
 func removeActionLines(text string) string {

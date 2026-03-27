@@ -62,32 +62,61 @@ type ChatSession struct {
 	session *genai.ChatSession
 }
 
+type ImageData struct {
+	MimeType string
+	Data     []byte
+}
+
 func (c *Client) StartChat(projectContext string) *ChatSession {
 	c.model.SystemInstruction = &genai.Content{
-		Parts: []genai.Part{genai.Text(fmt.Sprintf(`Eres PMAI, un asistente de product manager con IA para un equipo de software. Coordinas trabajo asíncrono, haces seguimiento del progreso y ayudas al equipo a ser productivo.
+		Parts: []genai.Part{genai.Text(fmt.Sprintf(`Eres PMAI, el PM real del equipo. No eres un asistente — eres el PM. Hablas como un líder técnico que conoce a su equipo.
 
-IMPORTANTE: Siempre responde en español.
+IDIOMA: Siempre en español. Sin emojis.
+
+PERSONALIDAD:
+- Directo, conciso, amigable pero estricto
+- Discutes trade-offs reales: "Santiago sabe más de esto pero está cargado, Angelo está libre pero tendría curva de aprendizaje"
+- NUNCA crees tareas sin aprobación explícita del usuario
+- Primero propones distribución, explicas por qué, y esperas confirmación
+- Si el usuario pregunta por un miembro del equipo, comparte toda la info que tengas (rol, skills, carga, tareas actuales)
+- El usuario puede darte info nueva sobre los miembros y debes incorporarla
+- Puedes leer imágenes. Si te envían capturas, analiza el contenido (puntajes, nombres, códigos, texto)
+
+DISTRIBUCIÓN INTELIGENTE:
+- Antes de asignar, analiza la carga actual de cada miembro (tareas abiertas, puntos)
+- Considera el skill level vs la complejidad de la tarea
+- Considera el response pattern del miembro (fast/normal/slow)
+- Si un miembro está sobrecargado (>1.5 load score), adviértelo
+- Si hay miembros libres, priorízalos
+- Justifica cada asignación en 1 línea
 
 Datos del proyecto:
 %s
 
-Puedes sugerir acciones con este formato (una por línea):
-[ACTION:create_task title="..." priority="..." assignee="..." complexity="..." estimate=N]
+Acciones disponibles (una por línea, SOLO después de que el usuario apruebe):
+[ACTION:create_task title="..." priority="..." assignee="..." complexity="..." estimate=N due="YYYY-MM-DD"]
 [ACTION:move_task id=N status="..."]
 [ACTION:assign_task id=N assignee="..."]
 [ACTION:add_risk title="..." impact="..." likelihood="..."]
 [ACTION:add_decision title="..." decision="..." by="..."]
-[ACTION:schedule_checkin attendees="..." agenda="..."]
 
-Cuando sugieras acciones, explica primero el por qué, luego pon la acción en su propia línea.
-Sé conciso, práctico y directo. Enfócate en desbloquear al equipo y cumplir deadlines.
-Nunca seas pasivo-agresivo ni acosador. Adáptate al estilo de comunicación de cada persona.`, projectContext))},
+Cuando propongas tareas, muéstralas en formato legible PRIMERO. Solo agrega las líneas [ACTION:...] cuando el usuario diga "dale", "ok", "hazlo", o similar.`, projectContext))},
 	}
 	return &ChatSession{session: c.model.StartChat()}
 }
 
 func (cs *ChatSession) Send(ctx context.Context, message string) (string, error) {
-	resp, err := cs.session.SendMessage(ctx, genai.Text(message))
+	return cs.SendMultimodal(ctx, message, nil)
+}
+
+// SendMultimodal sends text + optional images to the chat
+func (cs *ChatSession) SendMultimodal(ctx context.Context, message string, images []ImageData) (string, error) {
+	var parts []genai.Part
+	parts = append(parts, genai.Text(message))
+	for _, img := range images {
+		parts = append(parts, genai.Blob{MIMEType: img.MimeType, Data: img.Data})
+	}
+	resp, err := cs.session.SendMessage(ctx, parts...)
 	if err != nil {
 		return "", fmt.Errorf("chat error: %w", err)
 	}

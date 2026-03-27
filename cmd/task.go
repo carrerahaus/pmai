@@ -45,12 +45,16 @@ var taskCreateCmd = &cobra.Command{
 		}
 
 		due, _ := cmd.Flags().GetString("due")
+		criteria, _ := cmd.Flags().GetString("criteria")
 
 		t, err := db.CreateTask(projectID, args[0], desc, priority, complexity, estimate, labels, assignee, sprintID, due)
 		if err != nil {
 			return fmt.Errorf("failed to create task: %w", err)
 		}
 
+		if criteria != "" {
+			db.SetCompletionCriteria(t.ID, criteria)
+		}
 		color.Green("Created task #%d: %s [%s, %s, %dpts]", t.ID, t.Title, t.Priority, t.Complexity, t.Estimate)
 		return nil
 	},
@@ -163,7 +167,7 @@ var taskUpdateCmd = &cobra.Command{
 		for _, f := range []struct{ flag, col string }{
 			{"status", "status"}, {"priority", "priority"}, {"title", "title"},
 			{"description", "description"}, {"assignee", "assignee"}, {"labels", "labels"},
-			{"complexity", "complexity"},
+			{"complexity", "complexity"}, {"criteria", "completion_criteria"},
 		} {
 			if cmd.Flags().Changed(f.flag) {
 				v, _ := cmd.Flags().GetString(f.flag)
@@ -303,6 +307,7 @@ func init() {
 	taskCreateCmd.Flags().StringP("assignee", "a", "", "Assignee")
 	taskCreateCmd.Flags().StringP("sprint", "s", "", "Sprint ID")
 	taskCreateCmd.Flags().String("due", "", "Due date (YYYY-MM-DD)")
+	taskCreateCmd.Flags().String("criteria", "", "Completion criteria (e.g. \"enviar captura del quiz\")")
 
 	taskListCmd.Flags().String("status", "", "Filter by status")
 	taskListCmd.Flags().String("priority", "", "Filter by priority")
@@ -317,6 +322,7 @@ func init() {
 	taskUpdateCmd.Flags().StringP("complexity", "c", "", "Complexity")
 	taskUpdateCmd.Flags().IntP("estimate", "e", 0, "Story points")
 	taskUpdateCmd.Flags().String("sprint", "", "Sprint ID")
+	taskUpdateCmd.Flags().String("criteria", "", "Completion criteria")
 
 	taskBlockCmd.Flags().String("by", "", "Blocker task ID")
 	taskUnblockCmd.Flags().String("by", "", "Blocker task ID")

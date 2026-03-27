@@ -253,33 +253,26 @@ func shouldFollowUp(member models.TeamMember, lastMsg *models.Message, task mode
 		return "maxed", ""
 	}
 
-	// Use working hours if schedule available
-	elapsedHours := db.WorkingHoursSince(member.ID, since)
+	// Use real hours since last message (not working hours)
+	hoursSince := now.Sub(since).Hours()
 
-	// Thresholds in working hours
-	var threshold float64
-	switch member.ResponsePattern {
-	case "fast":
-		threshold = 8 // 1 work day
-	case "normal":
-		threshold = 16 // 2 work days
-	case "slow":
-		threshold = 24 // 3 work days
-	case "unresponsive":
-		threshold = 8
+	// Thresholds for students:
+	// Attempt 0: notify at assignment (immediate)
+	// Attempt 1: follow-up after 48 hours
+	// Attempt 2: escalation after 5 days (120 hours)
+	var thresholdHours float64
+	switch attempt {
+	case 0:
+		thresholdHours = 0 // immediate on assignment
+	case 1:
+		thresholdHours = 48 // 2 days
+	case 2:
+		thresholdHours = 120 // 5 days
 	default:
-		threshold = 16
+		return "wait", ""
 	}
 
-	// Give more time each round
-	threshold += float64(attempt) * 8
-
-	// Junior members get more time on complex tasks
-	if member.SkillLevel == "junior" && (task.Complexity == "complex" || task.Complexity == "expert") {
-		threshold *= 1.5
-	}
-
-	if elapsedHours >= threshold {
+	if hoursSince >= thresholdHours {
 		msgType := "reminder"
 		if attempt >= 1 {
 			msgType = "followup"

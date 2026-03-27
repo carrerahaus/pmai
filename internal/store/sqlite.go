@@ -38,6 +38,7 @@ func New() (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
+	db.Exec("ALTER TABLE tasks ADD COLUMN completion_criteria TEXT DEFAULT ''")
 	return s, nil
 }
 
@@ -80,6 +81,7 @@ func (s *Store) migrate() error {
 			assignee TEXT DEFAULT '',
 			sprint_id INTEGER,
 			due_date TEXT DEFAULT '',
+			completion_criteria TEXT DEFAULT '',
 			assigned_at DATETIME,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -278,12 +280,12 @@ func (s *Store) LinkRepo(id int64, repo string) error {
 
 // ─── Tasks ───────────────────────────────────────────────
 
-const taskCols = "id, project_id, title, description, status, priority, complexity, estimate, labels, assignee, sprint_id, due_date, assigned_at, created_at, updated_at"
+const taskCols = "id, project_id, title, description, status, priority, complexity, estimate, labels, assignee, sprint_id, due_date, completion_criteria, assigned_at, created_at, updated_at"
 
 func scanTask(row interface{ Scan(...any) error }) (*models.Task, error) {
 	var t models.Task
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Priority,
-		&t.Complexity, &t.Estimate, &t.Labels, &t.Assignee, &t.SprintID, &t.DueDate, &t.AssignedAt,
+		&t.Complexity, &t.Estimate, &t.Labels, &t.Assignee, &t.SprintID, &t.DueDate, &t.CompletionCriteria, &t.AssignedAt,
 		&t.CreatedAt, &t.UpdatedAt)
 	return &t, err
 }
@@ -791,4 +793,21 @@ func (s *Store) ProjectSummary(projectID int64) (string, error) {
 	}
 
 	return out, nil
+}
+
+// SetCompletionCriteria sets the completion criteria for a task
+func (s *Store) SetCompletionCriteria(taskID int64, criteria string) error {
+	_, err := s.db.Exec("UPDATE tasks SET completion_criteria = ?, updated_at = ? WHERE id = ?", criteria, time.Now(), taskID)
+	return err
+}
+
+// TasksWithCriteria returns open tasks for an assignee that have completion criteria
+func (s *Store) TasksWithCriteria(projectID int64, assignee string) ([]models.Task, error) {
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND (assignee = ? OR assignee LIKE ? OR assignee LIKE ? OR assignee LIKE ?) AND status != 'done' AND completion_criteria != '' ORDER BY id",
+		projectID, assignee, assignee+",%", "%, "+assignee+",%", "%, "+assignee)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanTasks(rows)
 }

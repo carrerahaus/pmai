@@ -147,8 +147,8 @@ func (b *Bot) registerCommands() {
 			Description: "Ver la carga de trabajo del equipo",
 		},
 		{
-			Name:        "organizar",
-			Description: "Entrar en modo organizar — planifica con la IA por DM (solo PM)",
+			Name:        "pm",
+			Description: "Entrar en modo PM — planifica con la IA por DM (solo PM)",
 		},
 		{
 			Name:        "salir",
@@ -228,7 +228,7 @@ func (b *Bot) interactionHandler(s *discordgo.Session, i *discordgo.InteractionC
 		b.cmdTaskCreate(s, i)
 	case "mover-tarea":
 		b.cmdTaskMove(s, i)
-	case "organizar":
+	case "pm":
 		b.StartOrganizeMode(s, i, b.bossID)
 	case "salir":
 		b.StopOrganizeMode(s, i)
@@ -630,15 +630,9 @@ func (b *Bot) SendDM(userID, msg string) error {
 }
 
 func (b *Bot) NotifyFollowUp(memberName, discordID, taskTitle string, taskID int64, attempt int, message string) {
-	if discordID != "" {
-		b.SendDM(discordID, fmt.Sprintf("**Tarea #%d: %s**\n\n%s", taskID, taskTitle, message))
+	if discordID == "" {
+		return
 	}
-
-	color := 0xF59E0B
-	if attempt >= 3 {
-		color = 0xEF4444
-	}
-
 	msgType := "Recordatorio"
 	if attempt >= 2 {
 		msgType = "Seguimiento"
@@ -646,18 +640,7 @@ func (b *Bot) NotifyFollowUp(memberName, discordID, taskTitle string, taskID int
 	if attempt >= 3 {
 		msgType = "Escalación"
 	}
-
-	embed := &discordgo.MessageEmbed{
-		Title:       fmt.Sprintf("📬 %s → %s", msgType, memberName),
-		Description: message,
-		Color:       color,
-		Fields: []*discordgo.MessageEmbedField{
-			{Name: "Tarea", Value: fmt.Sprintf("#%d %s", taskID, taskTitle), Inline: true},
-			{Name: "Intento", Value: fmt.Sprintf("%d/3", attempt), Inline: true},
-		},
-		Footer: &discordgo.MessageEmbedFooter{Text: "PMAI Coordinación"},
-	}
-	b.SendChannelEmbed(embed)
+	b.SendDM(discordID, fmt.Sprintf("**%s - Tarea #%d: %s**\n\n%s", msgType, taskID, taskTitle, message))
 }
 
 func (b *Bot) NotifyAssignment(memberName, taskTitle string, taskID int64, priority string) {
