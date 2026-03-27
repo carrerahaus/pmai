@@ -28,12 +28,17 @@ var discordCmd = &cobra.Command{
 		guildID := os.Getenv("DISCORD_GUILD_ID")
 		bossID := os.Getenv("DISCORD_BOSS_ID")
 
+		var allowedMembers []string
+		if am := os.Getenv("DISCORD_ALLOWED_MEMBERS"); am != "" {
+			allowedMembers = strings.Split(am, ",")
+		}
+
 		projectID, err := requireActiveProject()
 		if err != nil {
 			return err
 		}
 
-		bot, err := discordbot.NewBot(token, db, projectID, channelID, guildID, bossID)
+		bot, err := discordbot.NewBot(token, db, projectID, channelID, guildID, bossID, allowedMembers)
 		if err != nil {
 			return err
 		}
@@ -136,7 +141,12 @@ func sendStandups(bot *discordbot.Bot, projectID int64) {
 			continue
 		}
 
-		tasks, _ := db.TasksByAssignee(projectID, m.Name)
+		// Query tasks by Discord ID
+		key := m.DiscordID
+		if key == "" {
+			key = m.Name
+		}
+		tasks, _ := db.TasksByAssignee(projectID, key)
 		var taskLines []string
 		for _, t := range tasks {
 			due := ""
@@ -162,12 +172,13 @@ func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 	overdue, _ := db.OverdueTasks(projectID)
 	for _, t := range overdue {
 		days := daysUntilDate(t.DueDate)
-		discordID := bot.GetMemberDiscordID(t.Assignee)
-		bot.SendDeadlineReminder(t.Assignee, discordID, t.Title, t.ID, t.DueDate, days)
+		// Assignee is now Discord ID
+		displayName := db.DisplayName(projectID, t.Assignee)
+		bot.SendDeadlineReminder(displayName, t.Assignee, t.Title, t.ID, t.DueDate, days)
 
 		// Escalate to boss if overdue > 2 days
 		if days <= -2 && bossID != "" {
-			bot.EscalateToBoss(bossID, t.Assignee, t.Title, t.ID,
+			bot.EscalateToBoss(bossID, displayName, t.Title, t.ID,
 				fmt.Sprintf("Tarea vencida hace %d días sin completar", -days))
 		}
 	}
@@ -176,8 +187,8 @@ func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 	dueSoon, _ := db.TasksDueSoon(projectID, 2)
 	for _, t := range dueSoon {
 		days := daysUntilDate(t.DueDate)
-		discordID := bot.GetMemberDiscordID(t.Assignee)
-		bot.SendDeadlineReminder(t.Assignee, discordID, t.Title, t.ID, t.DueDate, days)
+		displayName := db.DisplayName(projectID, t.Assignee)
+		bot.SendDeadlineReminder(displayName, t.Assignee, t.Title, t.ID, t.DueDate, days)
 	}
 }
 
@@ -201,7 +212,12 @@ func runFollowUpsWithDiscord(bot *discordbot.Bot, projectID int64, bossID string
 			continue
 		}
 
-		tasks, _ := db.TasksByAssignee(projectID, member.Name)
+		// Query tasks by Discord ID
+		memberKey := member.DiscordID
+		if memberKey == "" {
+			memberKey = member.Name
+		}
+		tasks, _ := db.TasksByAssignee(projectID, memberKey)
 		for _, task := range tasks {
 			if task.Status == "done" || task.Status == "in_progress" || task.Status == "review" {
 				continue
@@ -226,13 +242,14 @@ func runFollowUpsWithDiscord(bot *discordbot.Bot, projectID int64, bossID string
 				msg := generateFollowUp(aiClient, member, task, attempt, daysSince, msgType)
 				db.SaveMessageAt(projectID, task.ID, member.ID, member.Name, msg, msgType, attempt, now)
 
-				discordID := bot.GetMemberDiscordID(member.Name)
-				bot.NotifyFollowUp(member.Name, discordID, task.Title, task.ID, attempt, msg)
+				bot.NotifyFollowUp(member.Name, member.DiscordID, task.Title, task.ID, attempt, msg)
 			}
 
 			if action == "maxed" && bossID != "" {
-				bot.EscalateToBoss(bossID, member.Name, task.Title, task.ID,
-					fmt.Sprintf("%s no ha respondido después de 3 intentos de seguimiento", member.Name))
+				msg := fmt.Sprintf("%s no ha respondido después de 3 intentos de seguimiento", member.Name)
+				bot.EscalateToBoss(bossID, member.Name, task.Title, task.ID, msg)
+				// Save escalation so we don't repeat it
+				db.SaveMessageAt(projectID, task.ID, member.ID, member.Name, msg, "escalation", 3, now)
 			}
 		}
 	}

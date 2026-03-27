@@ -245,19 +245,25 @@ func (s *Store) MemberPerformance(projectID int64, memberName string) (*MemberPe
 
 	perf := &MemberPerformance{Member: *member}
 
+	// Use Discord ID for task queries
+	key := member.DiscordID
+	if key == "" {
+		key = memberName
+	}
+
 	// Tasks done
 	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done'",
-		projectID, memberName).Scan(&perf.TasksDone)
+		projectID, key).Scan(&perf.TasksDone)
 
 	// Tasks open
 	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status != 'done'",
-		projectID, memberName).Scan(&perf.TasksOpen)
+		projectID, key).Scan(&perf.TasksOpen)
 
 	// Tasks on time vs late (based on due_date)
 	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND due_date != '' AND updated_at <= due_date",
-		projectID, memberName).Scan(&perf.TasksOnTime)
+		projectID, key).Scan(&perf.TasksOnTime)
 	s.db.QueryRow("SELECT COUNT(*) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND due_date != '' AND updated_at > due_date",
-		projectID, memberName).Scan(&perf.TasksLate)
+		projectID, key).Scan(&perf.TasksLate)
 
 	// Follow-ups received
 	s.db.QueryRow("SELECT COUNT(*) FROM messages WHERE project_id = ? AND member_id = ? AND msg_type IN ('reminder','followup','escalation')",
@@ -265,7 +271,7 @@ func (s *Store) MemberPerformance(projectID int64, memberName string) (*MemberPe
 
 	// Avg days to close
 	s.db.QueryRow("SELECT COALESCE(AVG(julianday(updated_at) - julianday(assigned_at)), 0) FROM tasks WHERE project_id = ? AND assignee = ? AND status = 'done' AND assigned_at IS NOT NULL",
-		projectID, memberName).Scan(&perf.AvgDaysToClose)
+		projectID, key).Scan(&perf.AvgDaysToClose)
 
 	// Score: 100 base, -10 per late, -5 per followup, +5 per on-time
 	perf.Score = 100.0
@@ -341,7 +347,11 @@ func (s *Store) TeamWorkload(projectID int64) ([]MemberWorkload, error) {
 
 	var out []MemberWorkload
 	for _, m := range members {
-		tasks, _ := s.TasksByAssignee(projectID, m.Name)
+		key := m.DiscordID
+		if key == "" {
+			key = m.Name
+		}
+		tasks, _ := s.TasksByAssignee(projectID, key)
 		pts := 0
 		for _, t := range tasks {
 			pts += t.Estimate

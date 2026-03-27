@@ -152,6 +152,9 @@ func runFollowUps(projectID int64, now time.Time) error {
 					color.RedString("!!"), member.Name, task.ID)
 				activityLines = append(activityLines,
 					fmt.Sprintf("ESCALATION: %s unresponsive on #%d after 3 attempts", member.Name, task.ID))
+				db.SaveMessageAt(projectID, task.ID, member.ID, member.Name,
+					fmt.Sprintf("Escalation: %s unresponsive on #%d", member.Name, task.ID),
+					"escalation", 3, now)
 			}
 		}
 	}
@@ -243,6 +246,10 @@ func shouldFollowUp(member models.TeamMember, lastMsg *models.Message, task mode
 	}
 
 	if attempt >= 3 {
+		// Already escalated — don't spam
+		if lastMsg != nil && lastMsg.MsgType == "escalation" {
+			return "wait", ""
+		}
 		return "maxed", ""
 	}
 

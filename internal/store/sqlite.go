@@ -414,7 +414,9 @@ func (s *Store) RecentTasks(projectID int64, since time.Time) ([]models.Task, er
 }
 
 func (s *Store) TasksByAssignee(projectID int64, assignee string) ([]models.Task, error) {
-	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND assignee = ? AND status != 'done' ORDER BY id", projectID, assignee)
+	// Match exact or as part of comma-separated list
+	rows, err := s.db.Query("SELECT "+taskCols+" FROM tasks WHERE project_id = ? AND (assignee = ? OR assignee LIKE ? OR assignee LIKE ? OR assignee LIKE ?) AND status != 'done' ORDER BY id",
+		projectID, assignee, assignee+",%", "%, "+assignee+",%", "%, "+assignee)
 	if err != nil {
 		return nil, err
 	}
@@ -551,6 +553,61 @@ func (s *Store) FindMemberByGithub(projectID int64, handle string) (*models.Team
 	return scanMember(s.db.QueryRow("SELECT "+memberCols+" FROM team_members WHERE project_id = ? AND github_handle = ?", projectID, handle))
 }
 
+func (s *Store) GetTeamMemberByDiscordID(projectID int64, discordID string) (*models.TeamMember, error) {
+	return scanMember(s.db.QueryRow("SELECT "+memberCols+" FROM team_members WHERE project_id = ? AND discord_id = ?", projectID, discordID))
+}
+
+// ResolveDiscordID resolves a name, github handle, or discord ID to a Discord ID
+func (s *Store) ResolveDiscordID(projectID int64, identifier string) string {
+	// Already a Discord ID (numeric, >15 chars)
+	if len(identifier) > 15 {
+		allDigits := true
+		for _, c := range identifier {
+			if c < '0' || c > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return identifier
+		}
+	}
+	// Strip @ prefix
+	clean := identifier
+	if len(clean) > 0 && clean[0] == '@' {
+		clean = clean[1:]
+	}
+	// Try by name
+	if m, err := s.GetTeamMemberByName(projectID, clean); err == nil && m.DiscordID != "" {
+		return m.DiscordID
+	}
+	// Try by github handle
+	if m, err := s.FindMemberByGithub(projectID, clean); err == nil && m.DiscordID != "" {
+		return m.DiscordID
+	}
+	// Try partial name match
+	var discordID string
+	s.db.QueryRow("SELECT discord_id FROM team_members WHERE project_id = ? AND (name LIKE ? OR name LIKE ?) AND discord_id != ''",
+		projectID, clean+"%", "% "+clean+"%").Scan(&discordID)
+	if discordID != "" {
+		return discordID
+	}
+	return identifier // return as-is if can't resolve
+}
+
+// DisplayName resolves a Discord ID to a display name
+func (s *Store) DisplayName(projectID int64, discordID string) string {
+	if discordID == "" {
+		return ""
+	}
+	var name string
+	s.db.QueryRow("SELECT name FROM team_members WHERE project_id = ? AND discord_id = ?", projectID, discordID).Scan(&name)
+	if name != "" {
+		return name
+	}
+	return discordID // fallback to raw ID
+}
+
 func (s *Store) ListTeamMembers(projectID int64) ([]models.TeamMember, error) {
 	rows, err := s.db.Query("SELECT "+memberCols+" FROM team_members WHERE project_id = ? ORDER BY name", projectID)
 	if err != nil {
@@ -674,7 +731,7 @@ func (s *Store) ProjectSummary(projectID int64) (string, error) {
 			if sched != nil {
 				tz = fmt.Sprintf(" [%s %s-%s]", sched.Timezone, sched.WorkStart, sched.WorkEnd)
 			}
-			out += fmt.Sprintf("  - %s (%s, %s) @%s [%s responder]%s\n", m.Name, m.Role, m.SkillLevel, m.GithubHandle, m.ResponsePattern, tz)
+			out += fmt.Sprintf("  - %s (%s, %s) github:@%s discord_id:%s [%s responder]%s\n", m.Name, m.Role, m.SkillLevel, m.GithubHandle, m.DiscordID, m.ResponsePattern, tz)
 		}
 		out += "\n"
 	}
@@ -721,7 +778,7 @@ func (s *Store) ProjectSummary(projectID int64) (string, error) {
 	for _, t := range tasks {
 		out += fmt.Sprintf("  #%d [%s] [%s] [%s] %s (%dpts)", t.ID, t.Status, t.Priority, t.Complexity, t.Title, t.Estimate)
 		if t.Assignee != "" {
-			out += fmt.Sprintf(" (@%s)", t.Assignee)
+			out += fmt.Sprintf(" (assignee:%s name:%s)", t.Assignee, s.DisplayName(projectID, t.Assignee))
 		}
 		out += "\n"
 	}

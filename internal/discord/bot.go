@@ -17,24 +17,31 @@ type Bot struct {
 	projectID int64
 	channelID string
 	guildID   string
-	bossID    string
-	ready     chan struct{}
+	bossID         string
+	allowedMembers map[string]bool
+	ready          chan struct{}
 }
 
-func NewBot(token string, s *store.Store, projectID int64, channelID, guildID, bossID string) (*Bot, error) {
+func NewBot(token string, s *store.Store, projectID int64, channelID, guildID, bossID string, allowedMembers []string) (*Bot, error) {
 	dg, err := discordgo.New("Bot " + token)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create discord session: %w", err)
 	}
 
+	allowed := make(map[string]bool)
+	for _, id := range allowedMembers {
+		allowed[id] = true
+	}
+
 	bot := &Bot{
-		session:   dg,
-		store:     s,
-		projectID: projectID,
-		channelID: channelID,
-		guildID:   guildID,
-		bossID:    bossID,
-		ready:     make(chan struct{}),
+		session:        dg,
+		store:          s,
+		projectID:      projectID,
+		channelID:      channelID,
+		guildID:        guildID,
+		bossID:         bossID,
+		allowedMembers: allowed,
+		ready:          make(chan struct{}),
 	}
 
 	dg.AddHandler(bot.interactionHandler)
@@ -188,6 +195,24 @@ func (b *Bot) interactionHandler(s *discordgo.Session, i *discordgo.InteractionC
 		return
 	}
 
+	// Get user ID
+	userID := ""
+	if i.Member != nil && i.Member.User != nil {
+		userID = i.Member.User.ID
+	} else if i.User != nil {
+		userID = i.User.ID
+	}
+
+	// Only allow whitelisted members
+	if len(b.allowedMembers) > 0 && !b.allowedMembers[userID] {
+		return
+	}
+
+	// In guild: only respond in the designated channel
+	if i.GuildID != "" && b.channelID != "" && i.ChannelID != b.channelID {
+		return
+	}
+
 	data := i.ApplicationCommandData()
 
 	switch data.Name {
@@ -302,21 +327,21 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	var tasks []models.Task
 	if isDM {
 		userID := i.User.ID
-		memberName := b.memberNameByDiscordID(userID)
-		if memberName != "" {
-			tasks, _ = b.store.TasksByAssignee(b.projectID, memberName)
-			// Apply status filter
-			if status != "" {
-				var filtered []models.Task
-				for _, t := range tasks {
-					if t.Status == status {
-						filtered = append(filtered, t)
-					}
-				}
-				tasks = filtered
+		// Query by Discord ID
+		tasks, _ = b.store.TasksByAssignee(b.projectID, userID)
+		if len(tasks) == 0 {
+			if memberName := b.memberNameByDiscordID(userID); memberName != "" {
+				tasks, _ = b.store.TasksByAssignee(b.projectID, memberName)
 			}
-		} else {
-			tasks, _ = b.store.ListTasks(b.projectID, status, "", nil)
+		}
+		if status != "" {
+			var filtered []models.Task
+			for _, t := range tasks {
+				if t.Status == status {
+					filtered = append(filtered, t)
+				}
+			}
+			tasks = filtered
 		}
 	} else {
 		tasks, _ = b.store.ListTasks(b.projectID, status, "", nil)
@@ -352,7 +377,7 @@ func (b *Bot) cmdTasks(s *discordgo.Session, i *discordgo.InteractionCreate) {
 
 		value += fmt.Sprintf("%s %s · %s · %dpts", emoji, st, pr, t.Estimate)
 		if !isDM && t.Assignee != "" {
-			value += " · " + t.Assignee
+			value += " · " + b.displayAssignee(t.Assignee)
 		}
 		if t.DueDate != "" {
 			days := daysUntil(t.DueDate)
@@ -498,13 +523,22 @@ func (b *Bot) cmdTaskCreate(s *discordgo.Session, i *discordgo.InteractionCreate
 		}
 	}
 
-	t, err := b.store.CreateTask(b.projectID, title, "", priority, "moderate", estimate, "", assignee, nil)
+	// Resolve assignee to Discord ID
+	resolvedAssignee := ""
+	if assignee != "" {
+		resolvedAssignee = b.resolveAssignee(assignee)
+	}
+
+	t, err := b.store.CreateTask(b.projectID, title, "", priority, "moderate", estimate, "", resolvedAssignee, nil)
 	if err != nil {
 		respond(s, i, "Error: "+err.Error())
 		return
 	}
 
-	assigneeStr := assignee
+	assigneeStr := ""
+	if resolvedAssignee != "" {
+		assigneeStr = b.displayAssignee(resolvedAssignee)
+	}
 	if assigneeStr == "" {
 		assigneeStr = "sin asignar"
 	}
@@ -723,4 +757,21 @@ func (b *Bot) GetMemberDiscordID(memberName string) string {
 		return ""
 	}
 	return m.DiscordID
+}
+
+// displayAssignee resolves a Discord ID (or comma-separated IDs) to display names
+func (b *Bot) displayAssignee(assignee string) string {
+	parts := strings.Split(assignee, ",")
+	var names []string
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		name := b.store.DisplayName(b.projectID, p)
+		names = append(names, name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// resolveAssignee resolves a name/github handle to Discord ID
+func (b *Bot) resolveAssignee(identifier string) string {
+	return b.store.ResolveDiscordID(b.projectID, identifier)
 }
