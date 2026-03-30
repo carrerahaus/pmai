@@ -157,11 +157,19 @@ var taskShowCmd = &cobra.Command{
 			fmt.Printf("Criteria:    %s\n", t.CompletionCriteria)
 		}
 
-		// Follow-up attempts
+		// Follow-up history
 		msgs, _ := db.MessagesForTask(t.ID)
 		if len(msgs) > 0 {
-			lastMsg := msgs[0]
-			fmt.Printf("Follow-ups:  %d/3 (last: %s, %s)\n", lastMsg.Attempt, lastMsg.SentAt.Format("Jan 2 15:04"), lastMsg.MsgType)
+			fmt.Printf("Follow-ups:  %d/3\n", msgs[0].Attempt)
+			// Show in chronological order (msgs are DESC)
+			for i := len(msgs) - 1; i >= 0; i-- {
+				m := msgs[i]
+				preview := m.Content
+				if len(preview) > 60 {
+					preview = preview[:60] + "..."
+				}
+				fmt.Printf("  %d/3  %s  %-10s  %s  \"%s\"\n", m.Attempt, m.SentAt.Format("Jan 2 15:04"), m.MsgType, m.MemberName, preview)
+			}
 		} else {
 			fmt.Printf("Follow-ups:  0/3\n")
 		}
