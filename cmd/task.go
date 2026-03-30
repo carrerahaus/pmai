@@ -167,7 +167,7 @@ var taskUpdateCmd = &cobra.Command{
 		for _, f := range []struct{ flag, col string }{
 			{"status", "status"}, {"priority", "priority"}, {"title", "title"},
 			{"description", "description"}, {"assignee", "assignee"}, {"labels", "labels"},
-			{"complexity", "complexity"}, {"criteria", "completion_criteria"},
+			{"complexity", "complexity"}, {"criteria", "completion_criteria"}, {"due", "due_date"},
 		} {
 			if cmd.Flags().Changed(f.flag) {
 				v, _ := cmd.Flags().GetString(f.flag)
@@ -323,6 +323,7 @@ func init() {
 	taskUpdateCmd.Flags().IntP("estimate", "e", 0, "Story points")
 	taskUpdateCmd.Flags().String("sprint", "", "Sprint ID")
 	taskUpdateCmd.Flags().String("criteria", "", "Completion criteria")
+	taskUpdateCmd.Flags().String("due", "", "Due date (YYYY-MM-DD)")
 
 	taskBlockCmd.Flags().String("by", "", "Blocker task ID")
 	taskUnblockCmd.Flags().String("by", "", "Blocker task ID")
