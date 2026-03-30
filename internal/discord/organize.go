@@ -233,7 +233,8 @@ func (b *Bot) messageHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 		resp, err = session.chat.Send(context.Background(), m.Content)
 	}
 	if err != nil {
-		s.ChannelMessageSend(m.ChannelID, "Error AI: "+err.Error())
+		log.Printf("AI error in organize: %v", err)
+		s.ChannelMessageSend(m.ChannelID, "Dame un momento, estoy procesando...")
 		return
 	}
 
@@ -512,7 +513,8 @@ func (b *Bot) handleNaturalDM(s *discordgo.Session, m *discordgo.MessageCreate) 
 		resp, err = sess.chat.Send(context.Background(), msg)
 	}
 	if err != nil {
-		s.ChannelMessageSend(m.ChannelID, "Error: "+err.Error())
+		log.Printf("AI error in DM: %v", err)
+		// Silently ignore - user just sees no response or delayed response
 		return
 	}
 

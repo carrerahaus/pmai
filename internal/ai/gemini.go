@@ -49,13 +49,13 @@ func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
 			break
 		}
 		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "quota") {
-			time.Sleep(time.Duration(5*(attempt+1)) * time.Second)
+			time.Sleep(time.Duration(3*(attempt+1)) * time.Second)
 			continue
 		}
 		return "", fmt.Errorf("gemini error: %w", err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("gemini error: %w", err)
+		return "", err
 	}
 	if len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil || len(resp.Candidates[0].Content.Parts) == 0 {
 		return "", fmt.Errorf("empty response from Gemini")
@@ -146,14 +146,13 @@ func (cs *ChatSession) SendMultimodal(ctx context.Context, message string, image
 		}
 		// Retry on rate limit (429)
 		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "quota") {
-			wait := time.Duration(5*(attempt+1)) * time.Second
-			time.Sleep(wait)
+			time.Sleep(time.Duration(3*(attempt+1)) * time.Second)
 			continue
 		}
 		return "", fmt.Errorf("chat error: %w", err)
 	}
 	if err != nil {
-		return "", fmt.Errorf("chat error: %w", err)
+		return "", err // return raw error for caller to handle silently
 	}
 	if len(resp.Candidates) == 0 || resp.Candidates[0].Content == nil {
 		return "", fmt.Errorf("empty chat response")
