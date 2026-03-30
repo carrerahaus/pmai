@@ -150,6 +150,22 @@ var taskShowCmd = &cobra.Command{
 			fmt.Printf("Time spent:  %dh %dm\n", totalMin/60, totalMin%60)
 		}
 
+		if t.DueDate != "" {
+			fmt.Printf("Due:         %s\n", t.DueDate)
+		}
+		if t.CompletionCriteria != "" {
+			fmt.Printf("Criteria:    %s\n", t.CompletionCriteria)
+		}
+
+		// Follow-up attempts
+		msgs, _ := db.MessagesForTask(t.ID)
+		if len(msgs) > 0 {
+			lastMsg := msgs[0]
+			fmt.Printf("Follow-ups:  %d/3 (last: %s, %s)\n", lastMsg.Attempt, lastMsg.SentAt.Format("Jan 2 15:04"), lastMsg.MsgType)
+		} else {
+			fmt.Printf("Follow-ups:  0/3\n")
+		}
+
 		fmt.Printf("Created:     %s\n", t.CreatedAt.Format("2006-01-02 15:04"))
 		fmt.Printf("Updated:     %s\n", t.UpdatedAt.Format("2006-01-02 15:04"))
 		return nil

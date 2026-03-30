@@ -678,6 +678,21 @@ func (s *Store) LastMessageForTask(taskID, memberID int64) (*models.Message, err
 	return &m, err
 }
 
+func (s *Store) MessagesForTask(taskID int64) ([]models.Message, error) {
+	rows, err := s.db.Query("SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE task_id = ? ORDER BY sent_at DESC", taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []models.Message
+	for rows.Next() {
+		var m models.Message
+		rows.Scan(&m.ID, &m.ProjectID, &m.TaskID, &m.MemberID, &m.MemberName, &m.Content, &m.MsgType, &m.Attempt, &m.SentAt, &m.AcknowledgedAt)
+		out = append(out, m)
+	}
+	return out, nil
+}
+
 func (s *Store) MessagesForProject(projectID int64) ([]models.Message, error) {
 	rows, err := s.db.Query("SELECT id, project_id, task_id, member_id, member_name, content, msg_type, attempt, sent_at, acknowledged_at FROM messages WHERE project_id = ? ORDER BY sent_at DESC", projectID)
 	if err != nil {
