@@ -10,9 +10,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/carrerahaus/pmai/internal/ai"
+	"github.com/carrerahaus/pmai/internal/store"
 )
 
 var (
@@ -24,6 +26,66 @@ type organizeSession struct {
 	chat    *ai.ChatSession
 	client  *ai.Client
 	dmChanID string
+}
+
+var (
+	dmSessions   = make(map[string]*dmSession)
+	dmSessionMu  sync.Mutex
+)
+
+type dmSession struct {
+	chat     *ai.ChatSession
+	client   *ai.Client
+	lastUsed time.Time
+}
+
+func getDMSession(userID string, st *store.Store, projectID int64) (*dmSession, error) {
+	dmSessionMu.Lock()
+	defer dmSessionMu.Unlock()
+
+	// Clean expired sessions (15 min idle)
+	now := time.Now()
+	for id, sess := range dmSessions {
+		if now.Sub(sess.lastUsed) > 15*time.Minute {
+			sess.client.Close()
+			delete(dmSessions, id)
+		}
+	}
+
+	// Return existing session
+	if sess, ok := dmSessions[userID]; ok {
+		sess.lastUsed = now
+		return sess, nil
+	}
+
+	// Create new session
+	apiKey := os.Getenv("GEMINI_API_KEY")
+	if apiKey == "" {
+		return nil, fmt.Errorf("no API key")
+	}
+
+	client, err := ai.NewClient(context.Background(), apiKey)
+	if err != nil {
+		return nil, err
+	}
+
+	projectCtx, _ := st.ProjectSummary(projectID)
+
+	// Override system prompt for DM chat with commitment support
+	chat := client.StartChatWithSystem(projectCtx, `Eres PMAI, el PM del equipo. Directo, conciso, sin emojis. Responde en espanol.
+
+REGLAS:
+- Habla como PM real, no como asistente
+- Si el usuario dice cuando hara algo ("en 10 min", "manana", "el jueves", "a las 3pm"), responde confirmando y agrega en una linea aparte:
+  [COMMIT:taskID:duration]
+  Donde duration es en minutos. Ejemplos: "en 10 min" = [COMMIT:11:10], "en 1 hora" = [COMMIT:11:60], "manana" = [COMMIT:11:1440]
+- Solo emite COMMIT si hay una tarea pendiente clara y el usuario se comprometio a un tiempo
+- Si no hay compromiso de tiempo, NO emitas COMMIT
+- Nunca menciones el formato COMMIT al usuario`)
+
+	sess := &dmSession{chat: chat, client: client, lastUsed: now}
+	dmSessions[userID] = sess
+	return sess, nil
 }
 
 // StartOrganizeMode begins a planning session for the boss (DM only)
@@ -117,8 +179,20 @@ func (b *Bot) messageHandler(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 
-	// Only respond in DMs
+	// In guild: only respond if bot is mentioned
 	if m.GuildID != "" {
+		mentioned := false
+		for _, u := range m.Mentions {
+			if u.ID == s.State.User.ID {
+				mentioned = true
+				break
+			}
+		}
+		if !mentioned {
+			return
+		}
+		// Handle mention in channel
+		b.handleChannelMention(s, m)
 		return
 	}
 
@@ -287,16 +361,85 @@ func (b *Bot) executeAction(action ai.Action) string {
 	}
 }
 
-// handleNaturalDM responds to DMs with natural language using AI
-func (b *Bot) handleNaturalDM(s *discordgo.Session, m *discordgo.MessageCreate) {
-	apiKey := os.Getenv("GEMINI_API_KEY")
-	if apiKey == "" {
+// handleChannelMention responds when someone @mentions the bot in a channel
+func (b *Bot) handleChannelMention(s *discordgo.Session, m *discordgo.MessageCreate) {
+	s.ChannelTyping(m.ChannelID)
+
+	// Get or create session for this user (reuses DM session logic)
+	sess, err := getDMSession(m.Author.ID, b.store, b.projectID)
+	if err != nil {
 		return
 	}
 
+	memberName := b.memberNameByDiscordID(m.Author.ID)
+	if memberName == "" {
+		memberName = m.Author.Username
+	}
+
+	// Build context
+	tasks, _ := b.store.TasksByAssignee(b.projectID, m.Author.ID)
+	var taskLines string
+	for _, t := range tasks {
+		taskLines += fmt.Sprintf("  #%d [%s] [%s] %s", t.ID, t.Status, t.Priority, t.Title)
+		if t.DueDate != "" {
+			taskLines += fmt.Sprintf(" (vence %s)", t.DueDate)
+		}
+		taskLines += "\n"
+	}
+	if taskLines == "" {
+		taskLines = "(sin tareas pendientes)"
+	}
+
+	// Strip the bot mention from the message
+	cleanMsg := m.Content
+	for _, u := range m.Mentions {
+		cleanMsg = strings.ReplaceAll(cleanMsg, "<@"+u.ID+">", "")
+		cleanMsg = strings.ReplaceAll(cleanMsg, "<@!"+u.ID+">", "")
+	}
+	cleanMsg = strings.TrimSpace(cleanMsg)
+	if cleanMsg == "" {
+		cleanMsg = "hola"
+	}
+
+	msg := fmt.Sprintf("[Usuario: %s | Canal del equipo | Tareas: %s]\n%s", memberName, taskLines, cleanMsg)
+
+	images := extractImages(m)
+	var resp string
+	if len(images) > 0 {
+		resp, err = sess.chat.SendMultimodal(context.Background(), msg, images)
+	} else {
+		resp, err = sess.chat.Send(context.Background(), msg)
+	}
+	if err != nil {
+		return
+	}
+
+	resp = strings.TrimSpace(resp)
+	if resp != "" {
+		// Reply to the message
+		s.ChannelMessageSend(m.ChannelID, resp)
+	}
+}
+
+// handleNaturalDM responds to DMs with natural language using AI (with session history)
+func (b *Bot) handleNaturalDM(s *discordgo.Session, m *discordgo.MessageCreate) {
 	s.ChannelTyping(m.ChannelID)
 
-	// Build context with user's tasks
+	// Check if image matches a task's completion criteria
+	images := extractImages(m)
+	if len(images) > 0 {
+		if handled := b.checkTaskCompletion(s, m, images); handled {
+			return
+		}
+	}
+
+	// Get or create DM session (15 min expiry, ~30 msg history via Gemini)
+	sess, err := getDMSession(m.Author.ID, b.store, b.projectID)
+	if err != nil {
+		return
+	}
+
+	// Build user context for first message feel
 	memberName := b.memberNameByDiscordID(m.Author.ID)
 	tasks, _ := b.store.TasksByAssignee(b.projectID, m.Author.ID)
 	if len(tasks) == 0 && memberName != "" {
@@ -305,77 +448,63 @@ func (b *Bot) handleNaturalDM(s *discordgo.Session, m *discordgo.MessageCreate) 
 
 	var taskLines string
 	for _, t := range tasks {
-		taskLines += fmt.Sprintf("  #%d [%s] [%s] %s (%dpts)\n", t.ID, t.Status, t.Priority, t.Title, t.Estimate)
+		taskLines += fmt.Sprintf("  #%d [%s] [%s] %s", t.ID, t.Status, t.Priority, t.Title)
 		if t.DueDate != "" {
-			taskLines += fmt.Sprintf("    vence: %s\n", t.DueDate)
+			taskLines += fmt.Sprintf(" (vence %s)", t.DueDate)
 		}
+		taskLines += "\n"
 	}
 	if taskLines == "" {
-		taskLines = "  (sin tareas pendientes)\n"
+		taskLines = "(sin tareas pendientes)"
 	}
 
-	projectCtx, _ := b.store.ProjectSummary(b.projectID)
-
-	prompt := fmt.Sprintf(`Eres PMAI, el PM del equipo. No eres un bot servicial — eres el PM real del proyecto. Amigable pero directo, como un líder que se preocupa pero no pierde el tiempo.
-
-PERSONALIDAD:
-- Hablas como PM real: "qué tal", "todo bien?", "necesito que avances con X"
-- Conciso y estricto cuando hay trabajo pendiente
-- Amigable pero no servil — nunca "¿puedo ayudarte?" ni "¿algo más?"
-- Un mensaje, una respuesta. No dividas en múltiples líneas si no es necesario
-- NUNCA uses emojis. Cero emojis en tus respuestas
-- Si alguien saluda, responde el saludo y ve al grano (sus tareas o el estado)
-- Si no hay tareas, dilo casual: "estás al día" o "nada pendiente"
-- Si hay tareas atrasadas, sé directo: "tienes X pendiente, qué pasó?"
-
-- Responde en español
-
-Usuario: %s
-Sus tareas pendientes:
-%s
-Proyecto:
-%s
-
-Mensaje: %s`,
-		memberName, taskLines, projectCtx, m.Content)
-
-	client, err := ai.NewClient(context.Background(), apiKey)
-	if err != nil {
-		return
-	}
-	defer client.Close()
-
-	// Extract images
-	images := extractImages(m)
-
-	// Check if image matches a task's completion criteria
-	if len(images) > 0 {
-		if handled := b.checkTaskCompletion(s, m, images); handled {
-			return
-		}
-	}
+	msg := fmt.Sprintf("[Usuario: %s | Tareas: %s]\n%s", memberName, taskLines, m.Content)
 
 	var resp string
 	if len(images) > 0 {
-		var parts []string
-		parts = append(parts, prompt)
-		// Use chat for multimodal
-		projectCtx2, _ := b.store.ProjectSummary(b.projectID)
-		chat := client.StartChat(projectCtx2)
-		resp, err = chat.SendMultimodal(context.Background(), prompt, images)
+		resp, err = sess.chat.SendMultimodal(context.Background(), msg, images)
 	} else {
-		resp, err = client.Generate(context.Background(), prompt)
+		resp, err = sess.chat.Send(context.Background(), msg)
 	}
 	if err != nil {
-		s.ChannelMessageSend(m.ChannelID, "Error AI: "+err.Error())
+		s.ChannelMessageSend(m.ChannelID, "Error: "+err.Error())
 		return
 	}
 
-	// Send as a single message (trim whitespace)
 	resp = strings.TrimSpace(resp)
+
+	// Parse and handle commitments
+	resp = b.parseCommitments(resp, m.Author.ID)
+
 	if resp != "" {
 		s.ChannelMessageSend(m.ChannelID, resp)
 	}
+}
+
+// parseCommitments extracts [COMMIT:taskID:minutes] from AI response and saves them
+func (b *Bot) parseCommitments(text string, discordID string) string {
+	var cleanLines []string
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[COMMIT:") {
+			// Parse [COMMIT:taskID:minutes]
+			inner := strings.TrimPrefix(trimmed, "[COMMIT:")
+			inner = strings.TrimSuffix(inner, "]")
+			parts := strings.Split(inner, ":")
+			if len(parts) == 2 {
+				taskID, err1 := strconv.ParseInt(parts[0], 10, 64)
+				minutes, err2 := strconv.Atoi(parts[1])
+				if err1 == nil && err2 == nil {
+					dueAt := time.Now().Add(time.Duration(minutes) * time.Minute)
+					b.store.SaveCommitment(b.projectID, taskID, discordID, dueAt)
+					log.Printf("Commitment saved: task #%d, due in %dm", taskID, minutes)
+				}
+			}
+		} else {
+			cleanLines = append(cleanLines, line)
+		}
+	}
+	return strings.TrimSpace(strings.Join(cleanLines, "\n"))
 }
 
 // checkTaskCompletion checks if an image completes a task with criteria
@@ -419,27 +548,18 @@ Si la imagen muestra evidencia de que el criterio se cumple, completed=true.`, t
 			memberName := b.store.DisplayName(b.projectID, m.Author.ID)
 
 
-			// Extract score from AI response
-			score := ""
-			if idx := strings.Index(resp, "\"details\""); idx >= 0 {
-				detailBlock := resp[idx:]
-				if start := strings.Index(detailBlock, ": \""); start >= 0 {
-					end := strings.Index(detailBlock[start+3:], "\"")
-					if end >= 0 {
-						score = detailBlock[start+3 : start+3+end]
-					}
-				}
-			}
+			// Use AI response as details
+			details := strings.TrimSpace(resp)
+			// Remove JSON wrapper if present
+			details = strings.ReplaceAll(details, "```json", "")
+			details = strings.ReplaceAll(details, "```", "")
+			details = strings.TrimSpace(details)
 
-			completionMsg := fmt.Sprintf("Tarea #%d completada.", task.ID)
-			if score != "" {
-				completionMsg = fmt.Sprintf("Tarea #%d completada. %s", task.ID, score)
-			}
-			s.ChannelMessageSend(m.ChannelID, completionMsg)
+			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("Tarea #%d completada. %s", task.ID, details))
 
 			// Post ranking to channel
 			if b.channelID != "" {
-				b.postCompletionRanking(task.Title, memberName, score)
+				b.postCompletionRanking(task.Title, memberName, details)
 			}
 			return true
 		}
@@ -450,13 +570,27 @@ Si la imagen muestra evidencia de que el criterio se cumple, completed=true.`, t
 
 // postCompletionRanking posts a ranking update to the channel
 func (b *Bot) postCompletionRanking(taskTitle, completedBy, score string) {
-	// Find all tasks with the same title (same quiz for different people)
+	// Find all tasks with the same completion criteria (same type of task for different people)
 	allTasks, _ := b.store.AllTasksForProject(b.projectID)
+
+	// Find the criteria of the completed task
+	var matchCriteria string
+	for _, t := range allTasks {
+		if t.Title == taskTitle && t.CompletionCriteria != "" {
+			matchCriteria = t.CompletionCriteria
+			break
+		}
+	}
+	if matchCriteria == "" {
+		// Fallback: just post simple completion message
+		b.SendChannelMessage(fmt.Sprintf("**%s completo una tarea**", completedBy))
+		return
+	}
 
 	var completed []string
 	var pending []string
 	for _, t := range allTasks {
-		if t.Title != taskTitle {
+		if t.CompletionCriteria != matchCriteria {
 			continue
 		}
 		name := b.store.DisplayName(b.projectID, t.Assignee)

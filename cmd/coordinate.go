@@ -245,6 +245,11 @@ func shouldFollowUp(member models.TeamMember, lastMsg *models.Message, task mode
 		since = task.CreatedAt
 	}
 
+	// Skip if member has an active commitment for this task
+	if member.DiscordID != "" && db.HasActiveCommitment(task.ID, member.DiscordID) {
+		return "wait", ""
+	}
+
 	if attempt >= 3 {
 		// Already escalated — don't spam
 		if lastMsg != nil && lastMsg.MsgType == "escalation" {

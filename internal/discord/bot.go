@@ -51,7 +51,7 @@ func NewBot(token string, s *store.Store, projectID int64, channelID, guildID, b
 		bot.registerCommands()
 		close(bot.ready)
 	})
-	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentDirectMessages
+	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentDirectMessages | discordgo.IntentMessageContent
 
 	return bot, nil
 }

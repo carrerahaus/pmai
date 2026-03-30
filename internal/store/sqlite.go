@@ -39,6 +39,7 @@ func New() (*Store, error) {
 		return nil, err
 	}
 	db.Exec("ALTER TABLE tasks ADD COLUMN completion_criteria TEXT DEFAULT ''")
+	db.Exec("CREATE TABLE IF NOT EXISTS commitments (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, task_id INTEGER NOT NULL, member_discord_id TEXT NOT NULL, committed_at DATETIME DEFAULT CURRENT_TIMESTAMP, due_at DATETIME NOT NULL, reminded BOOLEAN DEFAULT FALSE)")
 	return s, nil
 }
 
@@ -199,6 +200,17 @@ func (s *Store) migrate() error {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			resolved_at DATETIME,
 			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS commitments (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id INTEGER NOT NULL,
+			task_id INTEGER NOT NULL,
+			member_discord_id TEXT NOT NULL,
+			committed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			due_at DATETIME NOT NULL,
+			reminded BOOLEAN DEFAULT FALSE,
+			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+			FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
 		);
 		CREATE TABLE IF NOT EXISTS time_entries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -810,4 +822,55 @@ func (s *Store) TasksWithCriteria(projectID int64, assignee string) ([]models.Ta
 	}
 	defer rows.Close()
 	return scanTasks(rows)
+}
+
+// SaveCommitment stores a time commitment for a task
+func (s *Store) SaveCommitment(projectID, taskID int64, memberDiscordID string, dueAt time.Time) error {
+	// Delete old commitments for this task+member
+	s.db.Exec("DELETE FROM commitments WHERE task_id = ? AND member_discord_id = ?", taskID, memberDiscordID)
+	_, err := s.db.Exec("INSERT INTO commitments (project_id, task_id, member_discord_id, due_at) VALUES (?,?,?,?)",
+		projectID, taskID, memberDiscordID, dueAt)
+	return err
+}
+
+// ExpiredCommitments returns commitments past due where task is not done and not yet reminded
+func (s *Store) ExpiredCommitments(projectID int64) ([]Commitment, error) {
+	rows, err := s.db.Query(`SELECT c.id, c.project_id, c.task_id, c.member_discord_id, c.due_at, t.title
+		FROM commitments c JOIN tasks t ON t.id = c.task_id
+		WHERE c.project_id = ? AND c.due_at <= ? AND c.reminded = FALSE AND t.status != 'done'
+		ORDER BY c.due_at`, projectID, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Commitment
+	for rows.Next() {
+		var c Commitment
+		rows.Scan(&c.ID, &c.ProjectID, &c.TaskID, &c.MemberDiscordID, &c.DueAt, &c.TaskTitle)
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// MarkCommitmentReminded marks a commitment as reminded
+func (s *Store) MarkCommitmentReminded(id int64) error {
+	_, err := s.db.Exec("UPDATE commitments SET reminded = TRUE WHERE id = ?", id)
+	return err
+}
+
+// HasActiveCommitment checks if a member has an active (not expired) commitment for a task
+func (s *Store) HasActiveCommitment(taskID int64, memberDiscordID string) bool {
+	var count int
+	s.db.QueryRow("SELECT COUNT(*) FROM commitments WHERE task_id = ? AND member_discord_id = ? AND due_at > ? AND reminded = FALSE",
+		taskID, memberDiscordID, time.Now()).Scan(&count)
+	return count > 0
+}
+
+type Commitment struct {
+	ID              int64
+	ProjectID       int64
+	TaskID          int64
+	MemberDiscordID string
+	DueAt           time.Time
+	TaskTitle       string
 }

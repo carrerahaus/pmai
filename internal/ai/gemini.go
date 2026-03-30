@@ -19,7 +19,7 @@ func NewClient(ctx context.Context, apiKey string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Gemini client: %w", err)
 	}
-	model := client.GenerativeModel("gemini-2.0-flash")
+	model := client.GenerativeModel("gemini-2.5-flash")
 	model.SetTemperature(0.7)
 	model.SystemInstruction = &genai.Content{
 		Parts: []genai.Part{genai.Text(`Eres PMAI, un PM assistant. REGLAS ESTRICTAS:
@@ -101,6 +101,14 @@ Acciones disponibles (una por línea, SOLO después de que el usuario apruebe):
 [ACTION:add_decision title="..." decision="..." by="..."]
 
 Cuando propongas tareas, muéstralas en formato legible PRIMERO. Solo agrega las líneas [ACTION:...] cuando el usuario diga "dale", "ok", "hazlo", o similar.`, projectContext))},
+	}
+	return &ChatSession{session: c.model.StartChat()}
+}
+
+// StartChatWithSystem starts a chat with a custom system prompt
+func (c *Client) StartChatWithSystem(projectContext string, systemPrompt string) *ChatSession {
+	c.model.SystemInstruction = &genai.Content{
+		Parts: []genai.Part{genai.Text(fmt.Sprintf("%s\n\nDatos del proyecto:\n%s", systemPrompt, projectContext))},
 	}
 	return &ChatSession{session: c.model.StartChat()}
 }

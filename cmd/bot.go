@@ -113,6 +113,9 @@ func pmCycle(bot *discordbot.Bot, projectID int64, bossID string) {
 	// 3. Deadline checks (every cycle)
 	checkDeadlines(bot, projectID, bossID)
 
+	// 3.5 Check expired commitments
+	checkCommitments(bot, projectID)
+
 	// 4. Follow-ups for unresponsive members
 	runFollowUpsWithDiscord(bot, projectID, bossID, now)
 
@@ -166,6 +169,14 @@ func sendStandups(bot *discordbot.Bot, projectID int64) {
 }
 
 // ── Deadline Checks ─────────────────────────────────────
+
+func checkCommitments(bot *discordbot.Bot, projectID int64) {
+	expired, _ := db.ExpiredCommitments(projectID)
+	for _, c := range expired {
+		bot.SendDM(c.MemberDiscordID, fmt.Sprintf("Se paso el tiempo que dijiste para la tarea #%d: %s. Como vas?", c.TaskID, c.TaskTitle))
+		db.MarkCommitmentReminded(c.ID)
+	}
+}
 
 func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 	// Overdue tasks
