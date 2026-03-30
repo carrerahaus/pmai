@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bwmarrin/discordgo"
 	"github.com/carrerahaus/pmai/internal/store"
 )
 
@@ -47,15 +46,7 @@ func (b *Bot) SendDeadlineReminder(memberName, discordID, taskTitle string, task
 		b.SendDM(discordID, msg)
 	}
 
-	// Also post to channel if overdue
-	if daysLeft <= 0 {
-		embed := &discordgo.MessageEmbed{
-			Title:       fmt.Sprintf("🚨 VENCIDA: Tarea #%d", taskID),
-			Description: fmt.Sprintf("**%s** — asignada a %s\nFecha límite: %s (hace %d dia(s))", taskTitle, memberName, dueDate, -daysLeft),
-			Color:       0xEF4444,
-		}
-		b.SendChannelEmbed(embed)
-	}
+	// No channel spam for deadlines — DM only
 }
 
 // ── Reporte Diario al Jefe ──────────────────────────────
