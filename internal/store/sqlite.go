@@ -39,6 +39,7 @@ func New() (*Store, error) {
 		return nil, err
 	}
 	db.Exec("ALTER TABLE tasks ADD COLUMN completion_criteria TEXT DEFAULT ''")
+	db.Exec("CREATE TABLE IF NOT EXISTS bot_state (key TEXT PRIMARY KEY, value TEXT DEFAULT '')")
 	db.Exec("CREATE TABLE IF NOT EXISTS commitments (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL, task_id INTEGER NOT NULL, member_discord_id TEXT NOT NULL, committed_at DATETIME DEFAULT CURRENT_TIMESTAMP, due_at DATETIME NOT NULL, reminded BOOLEAN DEFAULT FALSE)")
 	return s, nil
 }
@@ -200,6 +201,10 @@ func (s *Store) migrate() error {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			resolved_at DATETIME,
 			FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+		);
+		CREATE TABLE IF NOT EXISTS bot_state (
+			key TEXT PRIMARY KEY,
+			value TEXT DEFAULT ''
 		);
 		CREATE TABLE IF NOT EXISTS commitments (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -888,4 +893,16 @@ type Commitment struct {
 	MemberDiscordID string
 	DueAt           time.Time
 	TaskTitle       string
+}
+
+// GetState retrieves a persisted bot state value
+func (s *Store) GetState(key string) string {
+	var val string
+	s.db.QueryRow("SELECT value FROM bot_state WHERE key = ?", key).Scan(&val)
+	return val
+}
+
+// SetState persists a bot state value
+func (s *Store) SetState(key, value string) {
+	s.db.Exec("INSERT INTO bot_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
 }

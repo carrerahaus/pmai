@@ -73,9 +73,6 @@ var discordCmd = &cobra.Command{
 
 // ── PM Loop ─────────────────────────────────────────────
 
-var lastStandupDate string
-var lastReportDate string
-var lastWeeklyDate string
 
 func pmLoop(bot *discordbot.Bot, projectID int64, bossID string) {
 	// Run immediately
@@ -105,9 +102,9 @@ func pmCycle(bot *discordbot.Bot, projectID int64, bossID string) {
 	}
 
 	// 2. Morning standup (8-10 AM, once per day)
-	if hour >= 8 && hour <= 10 && lastStandupDate != today {
+	if hour >= 8 && hour <= 10 && db.GetState("last_standup") != today {
 		sendStandups(bot, projectID)
-		lastStandupDate = today
+		db.SetState("last_standup", today)
 	}
 
 	// 3. Deadline checks (every cycle)
@@ -120,17 +117,17 @@ func pmCycle(bot *discordbot.Bot, projectID int64, bossID string) {
 	runFollowUpsWithDiscord(bot, projectID, bossID, now)
 
 	// 5. Evening boss report (20-22, once per day)
-	if hour >= 20 && hour <= 22 && lastReportDate != today {
+	if hour >= 20 && hour <= 22 && db.GetState("last_report") != today {
 		sendBossReport(bot, projectID, bossID)
-		lastReportDate = today
+		db.SetState("last_report", today)
 	}
 
 	// 6. Weekly eval (Monday 9 AM)
 	weekday := now.Weekday()
 	week := now.Format("2006-W02")
-	if weekday == time.Monday && hour >= 9 && hour <= 11 && lastWeeklyDate != week {
+	if weekday == time.Monday && hour >= 9 && hour <= 11 && db.GetState("last_weekly") != week {
 		sendWeeklyEval(bot, projectID, bossID)
-		lastWeeklyDate = week
+		db.SetState("last_weekly", week)
 	}
 }
 
@@ -178,15 +175,13 @@ func checkCommitments(bot *discordbot.Bot, projectID int64) {
 	}
 }
 
-var lastDeadlineCheckDate string
-
 func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 	// Only check deadlines once per day
 	today := time.Now().Format("2006-01-02")
-	if lastDeadlineCheckDate == today {
+	if db.GetState("last_deadline_check") == today {
 		return
 	}
-	lastDeadlineCheckDate = today
+	db.SetState("last_deadline_check", today)
 
 	// Overdue tasks
 	overdue, _ := db.OverdueTasks(projectID)
