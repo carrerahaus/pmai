@@ -51,7 +51,7 @@ func (b *Bot) SendDeadlineReminder(memberName, discordID, taskTitle string, task
 	if daysLeft <= 0 {
 		embed := &discordgo.MessageEmbed{
 			Title:       fmt.Sprintf("🚨 VENCIDA: Tarea #%d", taskID),
-			Description: fmt.Sprintf("**%s** — asignada a %s\nFecha límite: %s (hace %d días)", taskTitle, memberName, dueDate, -daysLeft),
+			Description: fmt.Sprintf("**%s** — asignada a %s\nFecha límite: %s (hace %d dia(s))", taskTitle, memberName, dueDate, -daysLeft),
 			Color:       0xEF4444,
 		}
 		b.SendChannelEmbed(embed)

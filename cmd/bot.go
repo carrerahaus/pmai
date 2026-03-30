@@ -190,7 +190,7 @@ func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 		// Escalate to boss if overdue > 2 days
 		if days <= -2 && bossID != "" {
 			bot.EscalateToBoss(bossID, displayName, t.Title, t.ID,
-				fmt.Sprintf("Tarea vencida hace %d días sin completar", -days))
+				fmt.Sprintf("Tarea vencida hace %d dia(s) sin completar", -days))
 		}
 	}
 
