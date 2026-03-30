@@ -76,6 +76,11 @@ func getDMSession(userID string, st *store.Store, projectID int64) (*dmSession, 
 
 REGLAS:
 - Habla como PM real, no como asistente
+- Cuando pregunten por tareas pendientes del equipo, SIEMPRE lista quienes faltan con nombre y tarea
+- Ejemplo bueno: "Faltan 2 por completar el quiz:\n- Sergio Sutta\n- Angelo Arce"
+- Ejemplo malo: "Faltan 2 tareas." (muy escueto, no dice quienes ni que)
+- Cuando pregunten "que me falta a mi", responde solo las tareas de quien pregunta
+- Por default en canal, responde con vista general del equipo
 - Si el usuario dice cuando hara algo ("en 10 min", "manana", "el jueves", "a las 3pm"), responde confirmando y agrega en una linea aparte:
   [COMMIT:taskID:duration]
   Donde duration es en minutos. Ejemplos: "en 10 min" = [COMMIT:11:10], "en 1 hora" = [COMMIT:11:60], "manana" = [COMMIT:11:1440]
@@ -376,18 +381,19 @@ func (b *Bot) handleChannelMention(s *discordgo.Session, m *discordgo.MessageCre
 		memberName = m.Author.Username
 	}
 
-	// Build context
-	tasks, _ := b.store.TasksByAssignee(b.projectID, m.Author.ID)
+	// Build context with ALL project tasks (channel = team view)
+	allTasks, _ := b.store.AllTasksForProject(b.projectID)
 	var taskLines string
-	for _, t := range tasks {
-		taskLines += fmt.Sprintf("  #%d [%s] [%s] %s", t.ID, t.Status, t.Priority, t.Title)
+	for _, t := range allTasks {
+		assigneeName := b.store.DisplayName(b.projectID, t.Assignee)
+		if assigneeName == t.Assignee {
+			assigneeName = "sin asignar"
+		}
+		taskLines += fmt.Sprintf("  #%d [%s] [%s] %s -> %s", t.ID, t.Status, t.Priority, t.Title, assigneeName)
 		if t.DueDate != "" {
 			taskLines += fmt.Sprintf(" (vence %s)", t.DueDate)
 		}
 		taskLines += "\n"
-	}
-	if taskLines == "" {
-		taskLines = "(sin tareas pendientes)"
 	}
 
 	// Strip the bot mention from the message
@@ -401,7 +407,7 @@ func (b *Bot) handleChannelMention(s *discordgo.Session, m *discordgo.MessageCre
 		cleanMsg = "hola"
 	}
 
-	msg := fmt.Sprintf("[Usuario: %s | Canal del equipo | Tareas: %s]\n%s", memberName, taskLines, cleanMsg)
+	msg := fmt.Sprintf("[Usuario: %s pregunta en el canal del equipo | Todas las tareas del proyecto:\n%s]\n%s", memberName, taskLines, cleanMsg)
 
 	images := extractImages(m)
 	var resp string
@@ -416,8 +422,45 @@ func (b *Bot) handleChannelMention(s *discordgo.Session, m *discordgo.MessageCre
 
 	resp = strings.TrimSpace(resp)
 	if resp != "" {
-		// Reply to the message
-		s.ChannelMessageSend(m.ChannelID, resp)
+		// Build embed with project context
+		allTasks, _ := b.store.AllTasksForProject(b.projectID)
+		done := 0
+		total := 0
+		for _, t := range allTasks {
+			if t.Status != "done" || t.CompletionCriteria != "" {
+				total++
+				if t.Status == "done" {
+					done++
+				}
+			}
+		}
+
+		// Progress bar
+		pct := 0
+		if total > 0 {
+			pct = (done * 100) / total
+		}
+		barLen := 16
+		filled := (barLen * pct) / 100
+		bar := strings.Repeat("\u2588", filled) + strings.Repeat("\u2591", barLen-filled)
+
+		// Color based on progress
+		color := 0xF59E0B // yellow
+		if pct >= 80 {
+			color = 0x10B981 // green
+		} else if pct < 30 {
+			color = 0xEF4444 // red
+		}
+
+		embed := &discordgo.MessageEmbed{
+			Description: resp,
+			Color:       color,
+			Footer: &discordgo.MessageEmbedFooter{
+				Text: fmt.Sprintf("%s %d%% | %d/%d tareas", bar, pct, done, total),
+			},
+		}
+
+		s.ChannelMessageSendEmbed(m.ChannelID, embed)
 	}
 }
 
@@ -614,27 +657,53 @@ func (b *Bot) postCompletionRanking(taskTitle, completedBy, score string) {
 		}
 	}
 
-	// Build message
-	msg := fmt.Sprintf("**%s completo el quiz**", completedBy)
-	if score != "" {
-		msg += fmt.Sprintf(" (%s)", score)
+	// Build embed
+	total := len(completed) + len(pending)
+	pct := 0
+	if total > 0 {
+		pct = (len(completed) * 100) / total
 	}
-	msg += "\n\n"
+	barLen := 16
+	filled := (barLen * pct) / 100
+	bar := strings.Repeat("\u2588", filled) + strings.Repeat("\u2591", barLen-filled)
 
-	if len(completed) > 0 {
-		msg += "Completaron:\n"
-		for i, name := range completed {
-			msg += fmt.Sprintf("  %d. %s\n", i+1, name)
+	// Ranking list
+	desc := ""
+	medals := []string{"\U0001f947", "\U0001f948", "\U0001f949"}
+	for i, name := range completed {
+		medal := fmt.Sprintf("%d.", i+1)
+		if i < 3 {
+			medal = medals[i]
 		}
+		desc += fmt.Sprintf("%s %s\n", medal, name)
+	}
+	for _, name := range pending {
+		desc += fmt.Sprintf("\u2b1c %s\n", name)
 	}
 
-	if len(pending) > 0 {
-		msg += "\nFaltan: " + strings.Join(pending, ", ")
-	} else {
-		msg += "\nTodos completaron."
+	// Color
+	color := 0xF59E0B // yellow
+	if pct >= 100 {
+		color = 0x10B981 // green
+	} else if pct < 30 {
+		color = 0xEF4444 // red
 	}
 
-	b.SendChannelMessage(msg)
+	title := fmt.Sprintf("%s completo la tarea", completedBy)
+
+	footer := fmt.Sprintf("%s %d%% | %d/%d completaron", bar, pct, len(completed), total)
+	if len(pending) == 0 {
+		footer = fmt.Sprintf("%s 100%% | Todos completaron", strings.Repeat("\u2588", barLen))
+	}
+
+	embed := &discordgo.MessageEmbed{
+		Title:       title,
+		Description: desc,
+		Color:       color,
+		Footer:      &discordgo.MessageEmbedFooter{Text: footer},
+	}
+
+	b.SendChannelEmbed(embed)
 }
 
 // extractImages downloads image attachments from a Discord message
