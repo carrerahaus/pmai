@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/generative-ai-go/genai"
 	"google.golang.org/api/option"
@@ -40,7 +41,19 @@ func (c *Client) Close() {
 }
 
 func (c *Client) Generate(ctx context.Context, prompt string) (string, error) {
-	resp, err := c.model.GenerateContent(ctx, genai.Text(prompt))
+	var resp *genai.GenerateContentResponse
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		resp, err = c.model.GenerateContent(ctx, genai.Text(prompt))
+		if err == nil {
+			break
+		}
+		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "quota") {
+			time.Sleep(time.Duration(5*(attempt+1)) * time.Second)
+			continue
+		}
+		return "", fmt.Errorf("gemini error: %w", err)
+	}
 	if err != nil {
 		return "", fmt.Errorf("gemini error: %w", err)
 	}
@@ -124,7 +137,21 @@ func (cs *ChatSession) SendMultimodal(ctx context.Context, message string, image
 	for _, img := range images {
 		parts = append(parts, genai.Blob{MIMEType: img.MimeType, Data: img.Data})
 	}
-	resp, err := cs.session.SendMessage(ctx, parts...)
+	var resp *genai.GenerateContentResponse
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		resp, err = cs.session.SendMessage(ctx, parts...)
+		if err == nil {
+			break
+		}
+		// Retry on rate limit (429)
+		if strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), "quota") {
+			wait := time.Duration(5*(attempt+1)) * time.Second
+			time.Sleep(wait)
+			continue
+		}
+		return "", fmt.Errorf("chat error: %w", err)
+	}
 	if err != nil {
 		return "", fmt.Errorf("chat error: %w", err)
 	}
