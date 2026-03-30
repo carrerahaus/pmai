@@ -178,19 +178,31 @@ func checkCommitments(bot *discordbot.Bot, projectID int64) {
 	}
 }
 
+var lastDeadlineCheckDate string
+
 func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
+	// Only check deadlines once per day
+	today := time.Now().Format("2006-01-02")
+	if lastDeadlineCheckDate == today {
+		return
+	}
+	lastDeadlineCheckDate = today
+
 	// Overdue tasks
 	overdue, _ := db.OverdueTasks(projectID)
 	for _, t := range overdue {
 		days := daysUntilDate(t.DueDate)
-		// Assignee is now Discord ID
 		displayName := db.DisplayName(projectID, t.Assignee)
-		bot.SendDeadlineReminder(displayName, t.Assignee, t.Title, t.ID, t.DueDate, days)
+		dayWord := "dias"
+		if -days == 1 {
+			dayWord = "dia"
+		}
+		bot.SendDM(t.Assignee, fmt.Sprintf("La tarea #%d \"%s\" vencio hace %d %s. Necesito que la completes hoy.", t.ID, t.Title, -days, dayWord))
 
 		// Escalate to boss if overdue > 2 days
 		if days <= -2 && bossID != "" {
 			bot.EscalateToBoss(bossID, displayName, t.Title, t.ID,
-				fmt.Sprintf("Tarea vencida hace %d dia(s) sin completar", -days))
+				fmt.Sprintf("Tarea vencida hace %d %s sin completar", -days, dayWord))
 		}
 	}
 
@@ -198,8 +210,7 @@ func checkDeadlines(bot *discordbot.Bot, projectID int64, bossID string) {
 	dueSoon, _ := db.TasksDueSoon(projectID, 2)
 	for _, t := range dueSoon {
 		days := daysUntilDate(t.DueDate)
-		displayName := db.DisplayName(projectID, t.Assignee)
-		bot.SendDeadlineReminder(displayName, t.Assignee, t.Title, t.ID, t.DueDate, days)
+		bot.SendDM(t.Assignee, fmt.Sprintf("La tarea #%d \"%s\" vence en %d dias. No te olvides.", t.ID, t.Title, days))
 	}
 }
 
