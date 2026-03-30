@@ -152,9 +152,11 @@ func (b *Bot) StartOrganizeMode(s *discordgo.Session, i *discordgo.InteractionCr
 
 // StopOrganizeMode ends the planning session
 func (b *Bot) StopOrganizeMode(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	userID := i.Member.User.ID
+	userID := ""
 	if i.User != nil {
 		userID = i.User.ID
+	} else if i.Member != nil && i.Member.User != nil {
+		userID = i.Member.User.ID
 	}
 
 	sessionMu.Lock()
